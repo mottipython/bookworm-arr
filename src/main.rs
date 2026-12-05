@@ -62,6 +62,19 @@ fn serve(app: &Arc<App>, mut rq: Request) {
     let _ = rq.respond(out);
 }
 
+/// `--health`: the image's HEALTHCHECK, so the image needs no curl.
+fn health(env: &config::Env) -> ExitCode {
+    let port = env.bind.rsplit(':').next().unwrap_or("8484");
+    let url = format!("http://127.0.0.1:{port}{}/api/health", env.base);
+    match ureq::get(&url).call() {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let env = match config::Env::from_env() {
         Ok(env) => env,
@@ -70,6 +83,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if std::env::args().any(|a| a == "--health") {
+        return health(&env);
+    }
     let server = match Server::http(&env.bind) {
         Ok(s) => Arc::new(s),
         Err(e) => {

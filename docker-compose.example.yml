@@ -1,0 +1,38 @@
+# Bookworm next to Audiobookshelf. Copy to docker-compose.yml, fix the paths and ids, then:
+#   docker compose up -d
+# Open http://<host>:8484, pick a password, then sign in to Audible under "Library card".
+# In Gear up, point Audiobookshelf at http://audiobookshelf:80 with an API token from ABS.
+services:
+  bookworm:
+    image: ghcr.io/mottipython/bookworm-arr:latest
+    container_name: bookworm
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Europe/London
+      # Behind a reverse proxy on https, also:
+      # - BOOKWORM_SECURE_COOKIES=1
+      # - BOOKWORM_BASE_URL=/bookworm
+    volumes:
+      - ./bookworm/config:/config
+      - ./downloads/audible:/downloads
+      - ./media/audiobooks:/audiobooks
+    ports:
+      # Only this machine; put a reverse proxy in front for the rest of the network.
+      - 127.0.0.1:8484:8484
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    container_name: audiobookshelf
+    environment:
+      - TZ=Europe/London
+    volumes:
+      - ./media/audiobooks:/audiobooks
+      - ./audiobookshelf/config:/config
+      - ./audiobookshelf/metadata:/metadata
+    ports:
+      - 127.0.0.1:13378:80
+    restart: unless-stopped
