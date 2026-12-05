@@ -634,7 +634,12 @@ fn fetch_cover(url: &str) -> Option<Vec<u8>> {
     if !url.starts_with("https://") {
         return None;
     }
-    let mut reply = ureq::get(url).call().ok()?;
+    let mut reply = ureq::get(url)
+        .config()
+        .timeout_global(Some(std::time::Duration::from_secs(20)))
+        .build()
+        .call()
+        .ok()?;
     reply.body_mut().with_config().limit(2 << 20).read_to_vec().ok()
 }
 

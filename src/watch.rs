@@ -87,6 +87,9 @@ pub fn self_check(app: &App) -> bool {
 
 fn alert(topic: &str, line: &str) -> Result<(), String> {
     ureq::post(topic)
+        .config()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
         .header("Title", "Bookworm self-check failed")
         .header("Priority", "high")
         .header("Tags", "warning,bookworm")

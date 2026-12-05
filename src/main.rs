@@ -66,7 +66,12 @@ fn serve(app: &Arc<App>, mut rq: Request) {
 fn health(env: &config::Env) -> ExitCode {
     let port = env.bind.rsplit(':').next().unwrap_or("8484");
     let url = format!("http://127.0.0.1:{port}{}/api/health", env.base);
-    match ureq::get(&url).call() {
+    match ureq::get(&url)
+        .config()
+        .timeout_global(Some(std::time::Duration::from_secs(4)))
+        .build()
+        .call()
+    {
         Ok(_) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");

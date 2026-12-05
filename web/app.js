@@ -19,7 +19,7 @@ async function api(path, body) {
   }
   const reply = await fetch("api/" + path, options);
   const data = await reply.json().catch(() => ({}));
-  if (reply.status === 401 && !path.startsWith("login")) {
+  if (reply.status === 401 && !["login", "password"].includes(path)) {
     showGate();
     throw new Refused(401, data.error || "Log in first.");
   }
