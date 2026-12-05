@@ -12,7 +12,8 @@ WORKDIR /src
 RUN git clone --depth 1 --branch "$CORE_REF" "$CORE_REPO" bookworm-breakout-core
 COPY . bookworm-arr
 WORKDIR /src/bookworm-arr
-RUN cargo build --release --locked
+ARG CARGO_BUILD_JOBS=3
+RUN cargo build --release --locked -j "$CARGO_BUILD_JOBS"
 
 # Pinned, checksum-checked LGPL ffmpeg from BtbN, the same build the desktop packages ship.
 FROM debian:bookworm-slim AS ffmpeg
