@@ -1,0 +1,21 @@
+# Plan
+
+## 0.1 (this branch)
+
+- [x] Server: password setup and login, sessions, API key, CSRF header, login brake, security headers.
+- [x] Shelf with filters, sort and search; grab, bust out, grab the new stuff; cancel; live log and progress.
+- [x] Sign-in through the browser (main and added accounts; sign out added ones).
+- [x] Settings (folders confined to the volumes, M4B/MP3, split, template, quality), Audiobookshelf hook, ntfy.
+- [x] Marks: stars, tags, hiding, detail fixes. Glue. Shelf export (CSV, HTML), bookmarks CSV.
+- [x] Watcher every N hours with a read-only self-check that alerts ntfy on failure.
+- [x] Web UI in the window app's voice and colours, with the Gemini art; mobile layout.
+- [x] Dockerfile, entrypoint, compose example, CI, image build, Trivy, fuzzing, Dependabot.
+- [ ] Try it by hand in a browser against a real account (sign-in, grab, bust out, ABS rescan).
+- [ ] Build and run the image for real (arm64 too), then tag v0.1.0.
+
+## Later
+
+- Core as a git dependency (see CONTEXT.md).
+- Server-sent events instead of polling, if polling ever feels slow.
+- Trust `X-Forwarded-For` from a configured proxy, so the login brake works per client behind a proxy.
+- Player in the browser.

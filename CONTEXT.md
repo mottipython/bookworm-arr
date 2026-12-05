@@ -1,0 +1,24 @@
+# Handover notes
+
+- Bookworm Breakout as a web app for Docker beside the *arr stack. Synchronous: `tiny_http`, 8 worker threads, one
+  job thread at a time, the watcher thread. No async runtime, no npm.
+- Core: `bookworm-breakout` crate, built with `default-features = false` (no window, sound or keyring). Path
+  dependency on `../bookworm-breakout-core` (branch `arr-server`) until that is merged; then switch Cargo.toml to a git
+  dependency, drop the second checkout in `ci.yml`/`security.yml` and the clone in the `Dockerfile`.
+- `src/route.rs` turns method + URL + body into a checked `Route` (pure; fuzzed by `fuzz/fuzz_targets/http_input.rs`).
+  `src/api.rs` runs routes (`App::handle`: login gate, CSRF header, session-only routes). `src/auth.rs` password hash,
+  sessions, API key, login brake. `src/jobs.rs` the single job and its log (the core's `Report`). `src/watch.rs` the
+  watcher and self-check/ntfy. `src/config.rs` env, `server.json`, folder confinement. `src/web.rs` embedded files
+  and `Resp`; `main.rs` adds the security headers.
+- Web: `web/index.html`, `web/app.js` (plain DOM, `textContent` only), `web/style.css`. Art: `web/art/hero.jpg`,
+  `empty.webp`, `busy-sprite.webp` (4 frames, CSS `steps(4)`, last frame is the "done" pose), `oops.webp` (WebP at
+  q85 from the PNGs), `mascot.svg` from the core. Comfortaa Bold from the core.
+- Files under `/config`: `server.json` (hash, API key, ntfy), the core's `settings.json`, `marks.json`, `freed`/`grabbed`
+  ledgers, `audible/` sign-ins, `cache/` (library list, covers). The watcher uses the core settings `tray`/`tray_hours`.
+- Filtering and sorting happen on the server with the core's `Show`/`Sort`, so the window and the web agree.
+- Local run: `BOOKWORM_CONFIG_DIR=$T/config AUDIBLE_CONFIG_DIR=$T/config/audible BOOKWORM_CACHE_DIR=$T/config/cache
+  BOOKWORM_DOWNLOADS=$T/dl BOOKWORM_AUDIOBOOKS=$T/ab cargo run` (binds 127.0.0.1:8484). `bookworm-arr --health` is
+  the image's health check.
+- Image: `Dockerfile` (rust slim builder, BtbN ffmpeg via the core's `packaging/fetch-ffmpeg.sh`, debian slim
+  runtime), `docker/entrypoint.sh` (PUID/PGID, `setpriv`). `image.yml` builds amd64 and arm64 natively and joins them
+  on GHCR for `v*` tags.

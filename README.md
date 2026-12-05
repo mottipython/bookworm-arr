@@ -1,0 +1,93 @@
+# Bookworm, the newest *arr
+
+![The bookworm bursting out of a birdcage](web/art/hero.jpg)
+
+Your Audible books are locked in a cage. Bookworm chews through the bars.
+
+Bookworm is [Bookworm Breakout](https://github.com/mottipython/bookworm-breakout) as a web app that lives in
+Docker next to Sonarr, Radarr, Audiobookshelf and the rest of the gang. It downloads the books **you bought**,
+using **your own** Audible sign-in, frees them as M4B (or MP3) with covers, chapters and series details, and nudges
+Audiobookshelf to come and look. It works from a phone, too.
+
+What it does:
+
+- **Shelf**: every book from every Audible account you add, with the wishlist, filters, sorting and search.
+- **Grab**, or **Bust 'em all out!** (grab and convert), or **Grab the new stuff** (whatever isn't freed yet).
+- **The watcher**: every few hours it checks for new books on its own and busts them out. Before each round it runs
+  a read-only self-check (sign-in, library, activation bytes, licence request) and shouts at your
+  [ntfy](https://ntfy.sh) topic if Amazon moved the goalposts.
+- **Stars, tags, hiding and fixes** for Audible's wonkier details (they go into the file names and tags).
+- **Glue** several freed books into one, without re-encoding.
+- **Take stuff home**: the shelf as a spreadsheet or web page, and every bookmark, clip and note from the Audible app as CSV.
+- Live log and progress, and a **Chicken out** button.
+
+## Install with Docker Compose
+
+```yaml
+services:
+  bookworm:
+    image: ghcr.io/mottipython/bookworm-arr:latest
+    container_name: bookworm
+    environment:
+      - PUID=1000      # your user's id (`id -u`)
+      - PGID=1000      # your group's id (`id -g`)
+      - TZ=Europe/London
+    volumes:
+      - ./bookworm/config:/config            # settings, password hash, Audible sign-in
+      - ./downloads/audible:/downloads       # the locked .aax/.aaxc downloads
+      - ./media/audiobooks:/audiobooks       # freed books; give this to Audiobookshelf too
+    ports:
+      - 127.0.0.1:8484:8484
+    restart: unless-stopped
+```
+
+A fuller example with Audiobookshelf beside it is in [docker-compose.example.yml](docker-compose.example.yml).
+
+1. `docker compose up -d`, then open `http://<your host>:8484`.
+2. Pick a password (10 characters or more). There's no default one, so do this before anyone else finds the page.
+3. **Library card**: pick your store, press **Sign me in**, sign in to Amazon in the new tab. You'll land on an
+   error page. That's normal. Copy its whole address, paste it back, press **Done, let me in**.
+4. **Shelf**: **Show me my books!**, tick a few, **Bust 'em all out!**
+5. **Gear up**: point Audiobookshelf at `http://audiobookshelf:80` with an API token from Audiobookshelf
+   (Settings, Users, your user), **Find libraries**, pick one, save. Switch on the watcher if you like.
+
+## Settings from the environment
+
+| Variable | Default in the image | What it does |
+| --- | --- | --- |
+| `BOOKWORM_BIND` | `0.0.0.0:8484` | Address and port to listen on. Outside Docker the default is `127.0.0.1:8484`. |
+| `BOOKWORM_BASE_URL` | empty | Path prefix behind a reverse proxy, such as `/bookworm`. |
+| `BOOKWORM_SECURE_COOKIES` | `0` | Set to `1` when the page is served over https, so the login cookie is `Secure`. |
+| `PUID`, `PGID` | `1000` | The user the bookworm runs as. It owns `/config`; make sure it can write `/downloads` and `/audiobooks`. |
+| `TZ` | `Etc/UTC` | Time zone for the log and the watcher. |
+| `BOOKWORM_CONFIG_DIR`, `AUDIBLE_CONFIG_DIR`, `BOOKWORM_CACHE_DIR` | `/config`, `/config/audible`, `/config/cache` | Where things are kept. |
+| `BOOKWORM_DOWNLOADS`, `BOOKWORM_AUDIOBOOKS` | `/downloads`, `/audiobooks` | The only folders the web page may point at. |
+
+## Scripts and the API
+
+Every page action is a JSON call under `/api/`. For scripts, use the API key from **Gear up** as an `X-Api-Key`
+header. Anything that changes something is a `POST` and also needs `X-Bookworm: 1`:
+
+```sh
+curl -X POST -H "X-Api-Key: $KEY" -H "X-Bookworm: 1" http://localhost:8484/api/grab-new
+curl -H "X-Api-Key: $KEY" "http://localhost:8484/api/status?since=0"
+```
+
+`GET /api/health` needs no login; the image's health check uses it.
+
+## Building it yourself
+
+```sh
+git clone https://github.com/mottipython/bookworm-breakout bookworm-breakout-core   # branch arr-server for now
+git clone https://github.com/mottipython/bookworm-arr
+cd bookworm-arr && cargo build --release
+docker build -t bookworm-arr .
+```
+
+## Fine print
+
+Only for books you own, from your own account. Bookworm is not affiliated with Audible or Amazon. If a sign-in ever
+leaks, remove the device under Amazon's "Manage Your Content and Devices". Security notes are in
+[SECURITY.md](SECURITY.md). Licensed under the [AGPL-3.0-or-later](LICENSE); the image ships an LGPL ffmpeg build
+(licence and source link in `/usr/share/doc/bookworm-arr/`). The Comfortaa font is under the SIL Open Font Licence
+([web/fonts/Comfortaa-LICENSE.txt](web/fonts/Comfortaa-LICENSE.txt)).

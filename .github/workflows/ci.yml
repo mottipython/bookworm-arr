@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# The core is a path dependency (../bookworm-breakout-core) for now, so both repos are checked out side by side.
+env:
+  CORE_REF: arr-server
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: bookworm-arr
+      - uses: actions/checkout@v7
+        with:
+          repository: mottipython/bookworm-breakout
+          ref: ${{ env.CORE_REF }}
+          path: bookworm-breakout-core
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bookworm-arr
+      - working-directory: bookworm-arr
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --locked
+      - name: Web script parses
+        working-directory: bookworm-arr
+        run: node --check web/app.js
