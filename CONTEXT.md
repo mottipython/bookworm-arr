@@ -22,3 +22,6 @@
 - Image: `Dockerfile` (rust slim builder, BtbN ffmpeg via the core's `packaging/fetch-ffmpeg.sh`, debian slim
   runtime), `docker/entrypoint.sh` (PUID/PGID, `setpriv`). `image.yml` builds amd64 and arm64 natively and joins them
   on GHCR for `v*` tags.
+- `tools/smoke.sh [url]`: 37 curl checks (auth, CSRF, limits, headers) against a fresh server or container with a
+  throwaway `/config`. Passed against `cargo run` and the podman-built image on 2026-12-05.
+- The image runs `tini` as PID 1 so `docker stop` is quick; the entrypoint refuses `PUID=0`.

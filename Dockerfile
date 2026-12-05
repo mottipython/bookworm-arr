@@ -22,7 +22,8 @@ COPY --from=build /src/bookworm-breakout-core/packaging/fetch-ffmpeg.sh /fetch-f
 RUN bash /fetch-ffmpeg.sh linux /ffmpeg
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata \
+# tini as PID 1 passes on SIGTERM, so `docker stop` is quick.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata tini \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /ffmpeg/ffmpeg /ffmpeg/ffprobe /usr/local/bin/
 COPY --from=ffmpeg /ffmpeg/LICENSE-ffmpeg.txt /ffmpeg/FFMPEG-SOURCE.txt /usr/share/doc/bookworm-arr/
@@ -44,4 +45,4 @@ ENV BOOKWORM_BIND=0.0.0.0:8484 \
 VOLUME ["/config", "/downloads", "/audiobooks"]
 EXPOSE 8484
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s --retries=3 CMD ["/usr/local/bin/bookworm-arr", "--health"]
-ENTRYPOINT ["/entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]
