@@ -1,0 +1,486 @@
+"use strict";
+// Bookworm Breakout's web face. Plain DOM, no framework; untrusted text only ever goes in via textContent.
+
+const $ = (id) => document.getElementById(id);
+const state = { books: [], picked: new Set(), since: 0, busy: null, glue: [], editing: null };
+
+class Refused extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+/** GET when there's no body, else a POST with the CSRF header. */
+async function api(path, body) {
+  const options = { credentials: "same-origin", headers: {} };
+  if (body !== undefined) {
+    options.method = "POST";
+    options.headers["X-Bookworm"] = "1";
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const reply = await fetch("api/" + path, options);
+  const data = await reply.json().catch(() => ({}));
+  if (reply.status === 401 && !path.startsWith("login")) {
+    showGate();
+    throw new Refused(401, data.error || "Log in first.");
+  }
+  if (!reply.ok) throw new Refused(reply.status, data.error || `The server said ${reply.status}.`);
+  return data;
+}
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key in node) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.filter((c) => c !== null && c !== undefined));
+  return node;
+}
+
+function oops(error) {
+  if (error instanceof Refused && error.status === 401) return;
+  $("oops-text").textContent = error.message || String(error);
+  $("oops").hidden = false;
+}
+
+/** Runs an action, sending any failure to the oops screen. */
+const guarded = (fn) => async (...args) => {
+  try { await fn(...args); } catch (e) { oops(e); }
+};
+
+// ---- The gate: first-run password and login ----
+
+let firstRun = false;
+
+async function boot() {
+  const s = await api("state");
+  if (s.logged_in) return enter();
+  showGate(s.needs_password);
+}
+
+function showGate(needsPassword = false) {
+  firstRun = needsPassword;
+  $("app").hidden = true;
+  $("gate").hidden = false;
+  $("gate-title").textContent = firstRun ? "Fresh worm, fresh password" : "Who goes there?";
+  $("gate-hint").textContent = firstRun
+    ? "Pick a password for this bookworm (10 characters or more). It guards your Audible sign-in, so make it a good one."
+    : "Say the magic word.";
+  $("gate-again").hidden = !firstRun;
+  $("gate-again").required = firstRun;
+  $("gate-password").autocomplete = firstRun ? "new-password" : "current-password";
+  $("gate-go").textContent = firstRun ? "Lock it in" : "Let me in";
+  $("gate-password").focus();
+}
+
+$("gate-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const password = $("gate-password").value;
+  $("gate-error").textContent = "";
+  if (firstRun && password !== $("gate-again").value) {
+    $("gate-error").textContent = "Those two don't match. Try again.";
+    return;
+  }
+  try {
+    await api(firstRun ? "setup" : "login", { password });
+    $("gate-password").value = $("gate-again").value = "";
+    enter();
+  } catch (e) {
+    $("gate-error").textContent = e.message;
+  }
+});
+
+function enter() {
+  $("gate").hidden = true;
+  $("app").hidden = false;
+  loadBooks();
+  loadAccounts();
+  loadSettings();
+  poll();
+}
+
+$("logout").addEventListener("click", guarded(async () => {
+  await api("logout", {});
+  location.reload();
+}));
+
+// ---- Tabs ----
+
+for (const tab of document.querySelectorAll(".tab")) {
+  tab.addEventListener("click", () => {
+    for (const t of document.querySelectorAll(".tab")) t.classList.toggle("on", t === tab);
+    for (const panel of document.querySelectorAll(".panel")) panel.hidden = panel.id !== "tab-" + tab.dataset.tab;
+    if (tab.dataset.tab === "glue") loadFiles();
+  });
+}
+
+// ---- Shelf ----
+
+/** Options valued by position, or by their own label. */
+function fillSelect(select, labels, byLabel = false) {
+  if (select.options.length) return;
+  labels.forEach((label, i) => select.append(el("option", { value: byLabel ? label : i, textContent: label })));
+}
+
+let findTimer;
+$("find").addEventListener("input", () => {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(loadBooks, 250);
+});
+$("show").addEventListener("change", () => loadBooks());
+$("sort").addEventListener("change", () => loadBooks());
+
+async function loadBooks() {
+  const query = new URLSearchParams({ show: $("show").value || 0, sort: $("sort").value || 0, q: $("find").value });
+  const data = await api("books?" + query).catch(oops);
+  if (!data) return;
+  fillSelect($("show"), data.shows);
+  fillSelect($("sort"), data.sorts);
+  state.books = data.books;
+  drawBooks(data);
+}
+
+function drawBooks(data) {
+  const list = $("books");
+  list.replaceChildren(...state.books.map(bookRow));
+  $("empty").hidden = state.books.length > 0;
+  $("empty-title").textContent = data.loaded ? "Nothing matches. The bookworm shrugs." : "The bookworm is napping. zzz";
+  $("empty-hint").textContent = data.loaded
+    ? "Try another filter, or clear the search."
+    : 'Poke it with "Show me my books!" to see your shelf.';
+  $("count").textContent = data.loaded ? `${state.books.length} shown of ${data.total} on your shelf · ${state.picked.size} picked` : "";
+}
+
+function bookRow(b) {
+  const picked = state.picked.has(b.asin);
+  const badges = [
+    b.freed && el("span", { class: "badge free", textContent: "FREE!" }),
+    !b.freed && b.downloaded && el("span", { class: "badge grabbed", textContent: "grabbed" }),
+    b.wished && el("span", { class: "badge wish", textContent: "wishlist" }),
+    b.hidden && el("span", { class: "badge hidden", textContent: "hidden" }),
+  ].filter(Boolean);
+  const cover = b.cover
+    ? el("img", { src: "api/cover/" + encodeURIComponent(b.asin), alt: "", loading: "lazy" })
+    : el("div", { class: "blank" });
+  const box = el("input", { type: "checkbox", checked: picked, disabled: b.wished, "aria-label": "Pick " + b.title });
+  const row = el("article", { class: "book" + (picked ? " picked" : "") + (b.freed ? " freed" : ""), id: "book-" + b.asin },
+    box, cover,
+    el("div", {},
+      el("h3", {}, ...badges, b.title),
+      el("div", { class: "details", textContent: b.details }),
+      b.description ? el("details", {}, el("summary", { textContent: "What's it about?" }), el("p", { textContent: b.description })) : null),
+    el("button", { class: "pencil", title: "Stars, tags and fixes", textContent: "✎", onclick: () => openEdit(b) }));
+  box.addEventListener("change", () => {
+    if (box.checked) state.picked.add(b.asin); else state.picked.delete(b.asin);
+    row.classList.toggle("picked", box.checked);
+    $("count").textContent = $("count").textContent.replace(/\d+ picked$/, `${state.picked.size} picked`);
+  });
+  return row;
+}
+
+$("pick-all").addEventListener("click", () => {
+  state.books.filter((b) => !b.wished).forEach((b) => state.picked.add(b.asin));
+  loadBooks();
+});
+$("pick-none").addEventListener("click", () => {
+  state.picked.clear();
+  loadBooks();
+});
+
+const job = (path, body = {}) => guarded(async () => {
+  await api(path, body);
+  poll();
+});
+
+function grab(convert) {
+  return guarded(async () => {
+    if (!state.picked.size) throw new Error("Pick some books first. Tick the boxes on the shelf.");
+    await api("grab", { asins: [...state.picked], convert });
+    poll();
+  });
+}
+
+$("refresh").addEventListener("click", job("refresh"));
+$("grab").addEventListener("click", grab(false));
+$("bust").addEventListener("click", grab(true));
+$("grab-new").addEventListener("click", job("grab-new"));
+$("cancel").addEventListener("click", job("cancel"));
+
+// ---- Stars, tags and fixes ----
+
+const FIX_FIELDS = ["title", "author", "narrator", "series", "sequence", "year"];
+let stars = 0;
+
+function drawStars() {
+  $("stars").replaceChildren(...[1, 2, 3, 4, 5].map((n) => el("button", {
+    type: "button", class: n <= stars ? "on" : "", textContent: "★", "aria-label": `${n} stars`,
+    onclick: () => { stars = stars === n ? 0 : n; drawStars(); },
+  })));
+}
+
+function openEdit(b) {
+  state.editing = b;
+  const form = $("edit-form");
+  $("edit-title").textContent = "Fix up " + b.title;
+  stars = b.stars;
+  drawStars();
+  form.tags.value = b.tags.join(", ");
+  form.hidden.checked = b.hidden;
+  for (const f of FIX_FIELDS) {
+    form[f].value = b.fix[f];
+    form[f].placeholder = b.audible[f];
+  }
+  $("edit").showModal();
+}
+
+$("edit").addEventListener("close", guarded(async () => {
+  const b = state.editing;
+  if ($("edit").returnValue !== "save" || !b) return;
+  const form = $("edit-form");
+  const fix = Object.fromEntries(FIX_FIELDS.map((f) => [f, form[f].value]));
+  await api("marks", { asin: b.asin, stars, hidden: form.hidden.checked, tags: form.tags.value, fix });
+  loadBooks();
+}));
+
+// ---- Accounts and sign-in ----
+
+async function loadAccounts() {
+  const data = await api("accounts").catch(oops);
+  if (!data) return;
+  $("accounts").replaceChildren(...data.accounts.map((label, i) => el("li", {},
+    el("span", { textContent: "Signed in: " + label }),
+    i > 0 ? el("button", { class: "ghost small", textContent: "Sign this one out", onclick: job2("accounts/drop", { index: i }, loadAccounts) }) : null)));
+  if (!data.accounts.length) $("accounts").append(el("li", { class: "muted", textContent: "No library card yet. Pick your store and sign in." }));
+  fillSelect($("store"), data.stores, true);
+  $("adding").checked = data.accounts.length > 0;
+}
+
+const job2 = (path, body, then) => guarded(async () => {
+  await api(path, body);
+  then();
+});
+
+$("sign-in").addEventListener("click", guarded(async () => {
+  const data = await api("signin/start", { country: $("store").value, adding: $("adding").checked });
+  $("amazon-link").href = data.url;
+  $("sign-in-steps").hidden = false;
+  window.open(data.url, "_blank", "noopener,noreferrer");
+}));
+
+$("finish-sign-in").addEventListener("click", guarded(async () => {
+  const address = $("landing").value.trim();
+  if (!address) throw new Error("Paste the address of the error page first.");
+  $("landing").value = "";
+  await api("signin/finish", { address });
+  $("sign-in-steps").hidden = true;
+  poll();
+}));
+
+$("never-mind").addEventListener("click", () => {
+  $("landing").value = "";
+  $("sign-in-steps").hidden = true;
+});
+
+// ---- Glue ----
+
+async function loadFiles() {
+  const data = await api("files").catch(oops);
+  if (!data) return;
+  state.glue = state.glue.filter((f) => data.files.includes(f));
+  $("glue-files").replaceChildren(...data.files.map((f) => {
+    const box = el("input", { type: "checkbox", checked: state.glue.includes(f) });
+    box.addEventListener("change", () => {
+      state.glue = box.checked ? [...state.glue, f] : state.glue.filter((g) => g !== f);
+      drawGlue();
+    });
+    return el("li", {}, el("label", {}, box, el("span", { textContent: f })));
+  }));
+  if (!data.files.length) $("glue-files").append(el("li", { class: "muted", textContent: "No freed books yet. Bust some out first." }));
+  drawGlue();
+}
+
+function drawGlue() {
+  $("glue-order").replaceChildren(...state.glue.map((f) => el("li", { textContent: f })));
+  if (state.glue.length && !$("glue-name").value) {
+    const first = state.glue[0];
+    const dir = first.includes("/") ? first.slice(0, first.lastIndexOf("/")) : "";
+    const ext = first.slice(first.lastIndexOf("."));
+    $("glue-name").value = (dir ? dir + " (glued)/" : "") + "Glued" + ext;
+  }
+}
+
+$("glue-reload").addEventListener("click", loadFiles);
+$("glue-go").addEventListener("click", guarded(async () => {
+  await api("glue", { files: state.glue, name: $("glue-name").value.trim() });
+  state.glue = [];
+  $("glue-name").value = "";
+  drawGlue();
+  poll();
+}));
+
+// ---- Gear up ----
+
+const SETTINGS_TEXT = ["source", "output", "template", "abs_url", "ntfy"];
+const SETTINGS_BOOL = ["mp3", "split", "small_downloads", "watch"];
+
+async function loadSettings() {
+  const s = await api("settings").catch(oops);
+  if (!s) return;
+  const form = $("settings");
+  SETTINGS_TEXT.forEach((k) => { form[k].value = s[k]; });
+  SETTINGS_BOOL.forEach((k) => { form[k].checked = s[k]; });
+  form.hours.value = s.hours;
+  form.abs_token.placeholder = s.abs_token_set ? "saved; leave empty to keep it" : "from Audiobookshelf's settings, Users, your user";
+  const select = form.abs_library;
+  if (![...select.options].some((o) => o.value === s.abs_library)) {
+    select.replaceChildren(el("option", { value: s.abs_library, textContent: s.abs_library || "(none)" }));
+  }
+  select.value = s.abs_library;
+  $("bookmarks-link").hidden = !s.has_bookmarks;
+}
+
+$("settings").addEventListener("submit", guarded(async (event) => {
+  event.preventDefault();
+  const form = $("settings");
+  const body = { hours: Number(form.hours.value) || 6, abs_token: form.abs_token.value, abs_library: form.abs_library.value };
+  SETTINGS_TEXT.forEach((k) => { body[k] = form[k].value; });
+  SETTINGS_BOOL.forEach((k) => { body[k] = form[k].checked; });
+  await api("settings", body);
+  form.abs_token.value = "";
+  say("Gear saved. Looking sharp.", "good");
+  loadSettings();
+  loadBooks();
+}));
+
+$("abs-find").addEventListener("click", guarded(async () => {
+  const form = $("settings");
+  const data = await api("abs/libraries", { url: form.abs_url.value, token: form.abs_token.value });
+  const keep = form.abs_library.value;
+  form.abs_library.replaceChildren(...data.libraries.map((l) => el("option", { value: l.id, textContent: l.name })));
+  if (data.libraries.some((l) => l.id === keep)) form.abs_library.value = keep;
+  say(`Audiobookshelf has ${data.libraries.length} book libraries. Pick one and save.`, "good");
+}));
+
+$("check-now").addEventListener("click", guarded(async () => {
+  await api("check", {});
+  $("check-result").textContent = "Poking Audible...";
+  setTimeout(poll, 4000);
+}));
+
+$("collect-bookmarks").addEventListener("click", job("bookmarks"));
+
+$("show-key").addEventListener("click", guarded(async () => {
+  const input = $("api-key");
+  if (input.type === "text") {
+    input.type = "password";
+    input.value = "";
+    $("show-key").textContent = "Show";
+    return;
+  }
+  input.value = (await api("apikey")).key;
+  input.type = "text";
+  $("show-key").textContent = "Hide";
+}));
+
+$("new-key").addEventListener("click", guarded(async () => {
+  if (!confirm("Make a new API key? Scripts using the old one stop working.")) return;
+  $("api-key").value = (await api("apikey", {})).key;
+  $("api-key").type = "text";
+  $("show-key").textContent = "Hide";
+}));
+
+$("password-form").addEventListener("submit", guarded(async (event) => {
+  event.preventDefault();
+  await api("password", { old: $("old-password").value, new: $("new-password").value });
+  $("old-password").value = $("new-password").value = "";
+  say("New password set. Every other browser got logged out.", "good");
+}));
+
+// ---- Log, progress and the fun bits ----
+
+function say(line, kind = "") {
+  const log = $("log");
+  const stuck = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.append(el("li", { class: kind, textContent: line }));
+  while (log.children.length > 300) log.firstChild.remove();
+  if (stuck) log.scrollTop = log.scrollHeight;
+}
+
+function kind(line) {
+  if (line.startsWith("done ") || line.startsWith("Signed in") || line.startsWith("Finished")) return "good";
+  if (line.startsWith("fail ") || line.includes("[BB-") || line.startsWith("Couldn't")) return "bad";
+  return "";
+}
+
+function confetti() {
+  const box = $("confetti");
+  const colours = ["#ff9f43", "#2bd4c4", "#ff5c7a", "#f3eeff"];
+  for (let i = 0; i < 60; i++) {
+    const bit = el("i");
+    bit.style.left = Math.random() * 100 + "vw";
+    bit.style.background = colours[i % colours.length];
+    bit.style.animationDelay = Math.random() * 0.6 + "s";
+    bit.style.setProperty("--dx", (Math.random() * 40 - 20) + "vw");
+    bit.style.setProperty("--spin", (Math.random() * 1080 - 540) + "deg");
+    box.append(bit);
+    setTimeout(() => bit.remove(), 3200);
+  }
+}
+
+let pollTimer;
+async function poll() {
+  clearTimeout(pollTimer);
+  let status;
+  try {
+    status = await api("status?since=" + state.since);
+  } catch (e) {
+    if (!(e instanceof Refused)) say("Lost the server for a moment. Trying again...", "bad");
+    pollTimer = setTimeout(poll, 5000);
+    return;
+  }
+  for (const { line } of status.lines) {
+    say(line, kind(line));
+    if (line.startsWith("done ")) confetti();
+  }
+  state.since = status.last;
+  const wasBusy = state.busy;
+  state.busy = status.busy;
+  $("busy").hidden = !status.busy;
+  $("busy-name").textContent = status.busy ? status.busy + "..." : "";
+  $("mascot").classList.toggle("wiggle", Boolean(status.busy));
+  $("cancel").hidden = !status.busy;
+  const bar = $("progress");
+  bar.classList.toggle("unknown", Boolean(status.busy) && status.progress === null);
+  bar.style.width = status.busy && status.progress !== null ? Math.round(status.progress * 100) + "%" : "";
+  for (const id of ["refresh", "grab", "bust", "grab-new", "glue-go", "collect-bookmarks", "finish-sign-in"]) {
+    $(id).disabled = Boolean(status.busy);
+  }
+  drawCheck(status.check);
+  document.querySelector(".chomp").classList.remove("done");
+  if (wasBusy && !status.busy) {
+    // The last sprite frame, the wink, as a "done" pose for a moment.
+    $("busy").hidden = false;
+    $("busy-name").textContent = "Done!";
+    document.querySelector(".chomp").classList.add("done");
+    setTimeout(() => { if (!state.busy) $("busy").hidden = true; }, 3000);
+    loadBooks();
+    loadAccounts();
+    loadSettings();
+  }
+  pollTimer = setTimeout(poll, status.busy ? 1000 : 5000);
+}
+
+function drawCheck(check) {
+  if (!check || !check.steps) return;
+  const failed = check.steps.find((s) => !s.ok);
+  const when = new Date(check.at * 1000).toLocaleString();
+  $("check-result").textContent = failed
+    ? `Last self-check (${when}) tripped on ${failed.step}: ${failed.error}`
+    : `Last self-check (${when}): all ${check.steps.length} steps happy.`;
+}
+
+$("oops-close").addEventListener("click", () => { $("oops").hidden = true; });
+
+boot().catch(oops);

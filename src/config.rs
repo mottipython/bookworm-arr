@@ -1,0 +1,177 @@
+//! Where things live, read from the environment, and the server's own file in the config folder.
+use crate::auth::Hash;
+use bookworm_breakout::{platform, shelf::settings};
+use serde::{Deserialize, Serialize};
+use std::{
+    env, fs,
+    path::{Component, Path, PathBuf},
+};
+
+pub type Result<T> = std::result::Result<T, String>;
+
+pub struct Env {
+    pub bind: String,
+    /// Path prefix for a reverse proxy, such as `/bookworm`; empty at the root.
+    pub base: String,
+    pub secure_cookies: bool,
+    pub downloads: PathBuf,
+    pub audiobooks: PathBuf,
+}
+
+fn var(name: &str, default: &str) -> String {
+    env::var(name)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| default.into())
+}
+
+impl Env {
+    pub fn from_env() -> Result<Self> {
+        Ok(Self {
+            bind: var("BOOKWORM_BIND", "127.0.0.1:8484"),
+            base: base_url(&var("BOOKWORM_BASE_URL", ""))?,
+            secure_cookies: var("BOOKWORM_SECURE_COOKIES", "0") == "1",
+            downloads: PathBuf::from(var("BOOKWORM_DOWNLOADS", "/downloads")),
+            audiobooks: PathBuf::from(var("BOOKWORM_AUDIOBOOKS", "/audiobooks")),
+        })
+    }
+
+    /// The shelf settings, with folders pulled back inside the mounted volumes.
+    pub fn settings(&self) -> settings::Settings {
+        let mut s = settings::load();
+        if confine(&self.downloads, &s.source).is_err() {
+            s.source = self.downloads.display().to_string();
+        }
+        if confine(&self.audiobooks, &s.output).is_err() {
+            s.output = self.audiobooks.display().to_string();
+        }
+        s
+    }
+}
+
+/// `/bookworm/` or `bookworm` becomes `/bookworm`; only plain path characters are allowed.
+pub fn base_url(raw: &str) -> Result<String> {
+    let trimmed = raw.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let ok = trimmed.split('/').all(|p| {
+        !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.~".contains(c))
+    });
+    if ok {
+        Ok(format!("/{trimmed}"))
+    } else {
+        Err(format!(
+            "BOOKWORM_BASE_URL {raw:?} should be a plain path like /bookworm"
+        ))
+    }
+}
+
+/// `path` as a folder inside `root`: absolute, no `..`, and no symlink leading out.
+pub fn confine(root: &Path, path: &str) -> Result<PathBuf> {
+    let path = Path::new(path.trim());
+    let lexical = path.is_absolute()
+        && path
+            .components()
+            .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+    if !lexical || !path.starts_with(root) {
+        return Err(format!("{} must be inside {}", path.display(), root.display()));
+    }
+    if let (Ok(real), Ok(real_root)) = (path.canonicalize(), root.canonicalize())
+        && !real.starts_with(real_root)
+    {
+        return Err(format!("{} leads outside {}", path.display(), root.display()));
+    }
+    Ok(path.to_path_buf())
+}
+
+/// A relative path from the UI, such as `Author/Book.m4b`, joined under `root`.
+pub fn inside(root: &Path, relative: &str) -> Result<PathBuf> {
+    let rel = Path::new(relative);
+    if relative.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(format!("odd path {relative:?}"));
+    }
+    confine(root, &root.join(rel).display().to_string())
+}
+
+/// `server.json`: the password hash, API key and alert topic. Mode 600.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct ServerFile {
+    pub password: Option<Hash>,
+    pub api_key: String,
+    /// ntfy topic address that hears about failed self-checks, such as https://ntfy.sh/my-topic.
+    pub ntfy: String,
+}
+
+fn server_file() -> PathBuf {
+    platform::config_dir().join("server.json")
+}
+
+impl ServerFile {
+    pub fn load() -> Self {
+        fs::read_to_string(server_file())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        write_private(&server_file(), text.as_bytes())
+    }
+}
+
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let part = path.with_extension("part");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&part).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut file, bytes).map_err(|e| e.to_string())?;
+    drop(file);
+    fs::rename(&part, path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_urls_are_tidied_or_refused() {
+        assert_eq!(base_url("").unwrap(), "");
+        assert_eq!(base_url("/bookworm/").unwrap(), "/bookworm");
+        assert_eq!(base_url("apps/bookworm").unwrap(), "/apps/bookworm");
+        assert!(base_url("/../x").is_err());
+        assert!(base_url("/a\"><script>").is_err());
+    }
+
+    #[test]
+    fn paths_stay_inside_their_root() {
+        let root = Path::new("/downloads");
+        assert!(confine(root, "/downloads/books").is_ok());
+        assert!(confine(root, "/downloads/../etc").is_err());
+        assert!(confine(root, "/downloadsX").is_err());
+        assert!(confine(root, "books").is_err());
+        assert!(inside(root, "A/b.m4b").is_ok());
+        assert!(inside(root, "../b.m4b").is_err());
+        assert!(inside(root, "/etc/passwd").is_err());
+        assert!(inside(root, "").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_out_of_the_root_are_refused() {
+        let root = env::temp_dir().join(format!("bookworm-arr-root-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let link = root.join("out");
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink("/etc", &link).unwrap();
+        assert!(confine(&root, &link.display().to_string()).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

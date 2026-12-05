@@ -1,0 +1,684 @@
+//! What each route does. The checks that need no state live in `route`; the ones that need the
+//! password, sessions or folders live here.
+use crate::{
+    auth::{self, Hash, Limiter, Sessions},
+    config::{self, Env, ServerFile},
+    jobs::{Jobs, tidy},
+    route::{self, Route},
+    watch::Wake,
+    web::Resp,
+};
+use bookworm_breakout::{
+    Options, audible, clean, platform,
+    shelf::{self, Book, Report, Show, Sort, export, marks},
+};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    net::IpAddr,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, mpsc::Sender},
+    thread,
+    time::Instant,
+};
+
+/// Who is asking, as far as the headers tell.
+pub struct Caller {
+    pub ip: IpAddr,
+    pub token: Option<String>,
+    pub api_key: Option<String>,
+    /// The value of the CSRF header.
+    pub csrf: Option<String>,
+    pub post: bool,
+}
+
+#[derive(PartialEq)]
+enum Access {
+    Nobody,
+    Session,
+    Key,
+}
+
+pub struct App {
+    pub env: Env,
+    file: Mutex<ServerFile>,
+    sessions: Sessions,
+    limiter: Limiter,
+    pub jobs: Jobs,
+    books: Mutex<Vec<Book>>,
+    pending: Mutex<Option<(audible::Pending, bool)>>,
+    bookmarks: Mutex<Option<String>>,
+    /// The last self-check, for the status bar.
+    pub check: Mutex<Value>,
+    pub wake: Mutex<Option<Sender<Wake>>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Releases the worker even if the job panics.
+struct Release(Arc<App>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.reflag();
+        self.0.jobs.release();
+    }
+}
+
+fn book_json(b: &Book) -> Value {
+    let (m, a, f) = (&b.meta, &b.audible, &b.mark.fix);
+    json!({
+        "asin": b.asin, "title": m.title, "author": m.author, "narrator": m.narrator,
+        "series": m.series, "sequence": m.sequence, "year": m.year, "description": m.description,
+        "minutes": b.minutes, "added": b.added, "percent": b.percent, "finished": b.finished,
+        "downloaded": b.downloaded, "freed": b.freed, "wished": b.wished, "details": b.details(),
+        "cover": b.cover_url.starts_with("https://"),
+        "stars": b.mark.stars, "hidden": b.mark.hidden, "tags": b.mark.tags,
+        "fix": {"title": f.title, "author": f.author, "narrator": f.narrator, "series": f.series, "sequence": f.sequence, "year": f.year},
+        "audible": {"title": a.title, "author": a.author, "narrator": a.narrator, "series": a.series, "sequence": a.sequence, "year": a.year},
+    })
+}
+
+fn web_address(url: &str) -> bool {
+    url.is_empty() || url.starts_with("http://") || url.starts_with("https://")
+}
+
+impl App {
+    pub fn new(env: Env) -> Result<Self, String> {
+        let mut file = ServerFile::load();
+        if file.api_key.is_empty() {
+            file.api_key = auth::random_hex(32);
+            file.save()?;
+        }
+        Ok(Self {
+            env,
+            file: Mutex::new(file),
+            sessions: Sessions::default(),
+            limiter: Limiter::default(),
+            jobs: Jobs::default(),
+            books: Mutex::default(),
+            pending: Mutex::default(),
+            bookmarks: Mutex::default(),
+            check: Mutex::new(Value::Null),
+            wake: Mutex::default(),
+        })
+    }
+
+    pub fn ntfy(&self) -> String {
+        lock(&self.file).ntfy.clone()
+    }
+
+    fn cookie(&self, token: &str, max_age: u64) -> String {
+        let path = if self.env.base.is_empty() { "/" } else { &self.env.base };
+        let secure = if self.env.secure_cookies { "; Secure" } else { "" };
+        format!(
+            "{}={token}; Path={path}; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}",
+            auth::COOKIE
+        )
+    }
+
+    fn logged_in(&self) -> Resp {
+        let token = self.sessions.create();
+        Resp::ok(json!({"ok": true})).with("Set-Cookie", self.cookie(&token, auth::LIFETIME.as_secs()))
+    }
+
+    fn access(&self, who: &Caller) -> Access {
+        if who.token.as_deref().is_some_and(|t| self.sessions.check(t)) {
+            Access::Session
+        } else if who
+            .api_key
+            .as_deref()
+            .is_some_and(|k| auth::key_matches(k, &lock(&self.file).api_key))
+        {
+            Access::Key
+        } else {
+            Access::Nobody
+        }
+    }
+
+    pub fn handle(self: &Arc<Self>, route: Route, who: &Caller) -> Resp {
+        let access = self.access(who);
+        if !route.public() && access == Access::Nobody {
+            return Resp::error(401, "Who goes there? Log in first.");
+        }
+        if who.post && !auth::csrf_ok(who.csrf.as_deref()) {
+            return Resp::error(403, format!("Missing the {} header.", auth::CSRF_HEADER));
+        }
+        let session_only = matches!(route, Route::ApiKey | Route::NewApiKey | Route::ChangePassword(_));
+        if session_only && access != Access::Session {
+            return Resp::error(403, "Only a logged-in browser can do that, not the API key.");
+        }
+        match route {
+            Route::Asset(a) => Resp::bytes(a.mime, a.body.to_vec()),
+            Route::ToPage => Resp {
+                status: 308,
+                ..Resp::bytes("text/plain", Vec::new())
+            }
+            .with("Location", format!("{}/", self.env.base)),
+            Route::Health => Resp::ok(json!({"ok": true})),
+            Route::State => Resp::ok(json!({
+                "needs_password": lock(&self.file).password.is_none(),
+                "logged_in": access == Access::Session,
+            })),
+            Route::Setup(p) => self.setup(&p.password),
+            Route::Login(p) => self.login(who.ip, &p.password),
+            Route::Logout => {
+                if let Some(t) = &who.token {
+                    self.sessions.end(t);
+                }
+                Resp::ok(json!({"ok": true})).with("Set-Cookie", self.cookie("", 0))
+            }
+            Route::ApiKey => Resp::ok(json!({"key": lock(&self.file).api_key})),
+            Route::NewApiKey => self.new_api_key(),
+            Route::ChangePassword(p) => self.change_password(who.ip, &p.old, &p.new),
+            Route::Books { show, sort, find } => self.books(show, sort, &find),
+            Route::Status { since } => self.status(since),
+            Route::Settings => self.settings(),
+            Route::SaveSettings(s) => self.save_settings(s),
+            Route::Accounts => accounts(),
+            Route::SignInStart(s) => self.sign_in_start(&s.country, s.adding),
+            Route::SignInFinish(s) => self.sign_in_finish(s.address),
+            Route::DropAccount(i) => drop_account(i.index),
+            Route::Refresh => self.start("Peeking at your shelf", |app| app.load()),
+            Route::Grab(g) => self.grab(g.asins, g.convert),
+            Route::GrabNew => self.start("Grabbing the new stuff", |app| {
+                let line = app.round();
+                app.jobs.say(line);
+            }),
+            Route::Glue(g) => self.glue(&g.files, &g.name),
+            Route::Bookmarks => self.start("Collecting bookmarks", |app| app.collect_bookmarks()),
+            Route::BookmarksCsv => match lock(&self.bookmarks).clone() {
+                Some(csv) => Resp::download("text/csv; charset=utf-8", "my-bookmarks.csv", csv),
+                None => Resp::error(404, "No bookmarks collected yet. Collect them first."),
+            },
+            Route::Export { html } => self.export(html),
+            Route::Mark(m) => self.mark(m),
+            Route::AbsLibraries(a) => self.abs_libraries(a),
+            Route::Cancel => {
+                self.jobs.cancel();
+                Resp::ok(json!({"ok": true}))
+            }
+            Route::CheckNow => {
+                let app = Arc::clone(self);
+                thread::spawn(move || crate::watch::self_check(&app));
+                Resp::ok(json!({"ok": true}))
+            }
+            Route::Cover(asin) => self.cover(&asin),
+            Route::Files => self.files(),
+        }
+    }
+
+    fn setup(&self, password: &str) -> Resp {
+        if password.chars().count() < auth::MIN_PASSWORD {
+            return Resp::error(400, format!("At least {} characters, please.", auth::MIN_PASSWORD));
+        }
+        let mut file = lock(&self.file);
+        if file.password.is_some() {
+            return Resp::error(409, "There's already a password. Log in instead.");
+        }
+        file.password = Some(Hash::new(password, auth::ITERATIONS));
+        if let Err(e) = file.save() {
+            file.password = None;
+            return Resp::error(500, format!("Couldn't save the password: {e}"));
+        }
+        drop(file);
+        self.logged_in()
+    }
+
+    /// Checks a password against the brake; the hash runs outside the file lock.
+    fn password_ok(&self, ip: IpAddr, password: &str) -> Result<(), Resp> {
+        if let Some(wait) = self.limiter.wait(ip, Instant::now()) {
+            return Err(Resp::error(429, format!("Too many guesses. Try again in {wait} s."))
+                .with("Retry-After", wait.to_string()));
+        }
+        let Some(hash) = lock(&self.file).password.clone() else {
+            return Err(Resp::error(409, "No password yet. Set one first."));
+        };
+        if hash.verify(password) {
+            self.limiter.succeeded(ip);
+            Ok(())
+        } else {
+            self.limiter.failed(ip, Instant::now());
+            Err(Resp::error(401, "Nope. That's not the password."))
+        }
+    }
+
+    fn login(&self, ip: IpAddr, password: &str) -> Resp {
+        match self.password_ok(ip, password) {
+            Ok(()) => self.logged_in(),
+            Err(r) => r,
+        }
+    }
+
+    fn change_password(&self, ip: IpAddr, old: &str, new: &str) -> Resp {
+        if let Err(r) = self.password_ok(ip, old) {
+            return r;
+        }
+        if new.chars().count() < auth::MIN_PASSWORD {
+            return Resp::error(400, format!("At least {} characters, please.", auth::MIN_PASSWORD));
+        }
+        let mut file = lock(&self.file);
+        file.password = Some(Hash::new(new, auth::ITERATIONS));
+        if let Err(e) = file.save() {
+            return Resp::error(500, e);
+        }
+        drop(file);
+        self.sessions.end_all();
+        self.logged_in()
+    }
+
+    fn new_api_key(&self) -> Resp {
+        let mut file = lock(&self.file);
+        file.api_key = auth::random_hex(32);
+        match file.save() {
+            Ok(()) => Resp::ok(json!({"key": file.api_key})),
+            Err(e) => Resp::error(500, e),
+        }
+    }
+
+    /// Runs `work` on its own thread as the one job, unless another is running.
+    pub fn start(self: &Arc<Self>, name: &str, work: impl FnOnce(&App) + Send + 'static) -> Resp {
+        if let Err(e) = self.jobs.claim(name) {
+            return Resp::error(409, e);
+        }
+        let app = Arc::clone(self);
+        thread::spawn(move || {
+            let release = Release(app);
+            work(&release.0);
+        });
+        Resp::ok(json!({"started": name}))
+    }
+
+    /// Marks again which books are grabbed and freed.
+    fn reflag(&self) {
+        let s = self.env.settings();
+        shelf::refresh(&mut lock(&self.books), &s.source, &s.output, &s.template);
+    }
+
+    fn load(&self) {
+        self.jobs.say("Peeking at your shelf...");
+        match shelf::fetch_list() {
+            Ok(books) => {
+                let owned = books.iter().filter(|b| !b.wished).count();
+                *lock(&self.books) = books;
+                self.reflag();
+                self.jobs.say(format!("Found {owned} books on your shelf."));
+            }
+            Err(e) => self.jobs.say(e),
+        }
+    }
+
+    fn options(s: &shelf::settings::Settings) -> Options {
+        Options {
+            mp3: s.mp3,
+            split: s.split,
+            template: s.template.clone(),
+        }
+    }
+
+    /// One watcher round, also behind "Grab the new stuff": list, pick what's new, grab and free it.
+    pub fn round(&self) -> String {
+        if audible::accounts().is_empty() {
+            return "Not signed in to Audible.".into();
+        }
+        self.load();
+        let picked: Vec<(String, String)> = {
+            let mut books = lock(&self.books);
+            if shelf::pick_new(&mut books) == 0 {
+                return "Nothing new on the shelf. The bookworm is napping. zzz".into();
+            }
+            books
+                .iter()
+                .filter(|b| b.picked)
+                .map(|b| (b.asin.clone(), b.meta.title.clone()))
+                .collect()
+        };
+        self.grab_now(&picked, true);
+        format!("{} new book(s) broke out.", picked.len())
+    }
+
+    fn grab_now(&self, picked: &[(String, String)], convert: bool) {
+        let s = self.env.settings();
+        let metas = shelf::metas(&lock(&self.books));
+        let (options, abs) = (Self::options(&s), s.shelf());
+        let out = convert.then_some((Path::new(&s.output), &options, &metas, &abs));
+        shelf::grab_books(&self.jobs, picked, Path::new(&s.source), s.small_downloads, out);
+    }
+
+    fn grab(self: &Arc<Self>, asins: Vec<String>, convert: bool) -> Resp {
+        let picked: Vec<(String, String)> = {
+            let books = lock(&self.books);
+            asins
+                .into_iter()
+                .map(|a| {
+                    let title = books
+                        .iter()
+                        .find(|b| b.asin == a)
+                        .map_or_else(|| a.clone(), |b| b.meta.title.clone());
+                    (a, title)
+                })
+                .collect()
+        };
+        let name = if convert { "Grab & bust out" } else { "Grab" };
+        self.start(name, move |app| app.grab_now(&picked, convert))
+    }
+
+    fn glue(self: &Arc<Self>, files: &[String], name: &str) -> Resp {
+        let root = &self.env.audiobooks;
+        let files: Result<Vec<PathBuf>, String> = files
+            .iter()
+            .map(|f| {
+                config::inside(root, f).and_then(|p| {
+                    if p.is_file() {
+                        Ok(p)
+                    } else {
+                        Err(format!("{f} isn't there"))
+                    }
+                })
+            })
+            .collect();
+        let files = match files {
+            Ok(f) => f,
+            Err(e) => return Resp::error(400, e),
+        };
+        let output = match config::inside(root, name) {
+            Ok(p) if p.exists() => return Resp::error(409, "A file with that name is already there."),
+            Ok(p) => p,
+            Err(e) => return Resp::error(400, e),
+        };
+        let ext = |p: &Path| p.extension().map(|e| e.to_string_lossy().to_lowercase());
+        if ext(&output) != ext(&files[0]) {
+            return Resp::error(
+                400,
+                "Give the glued book the same kind of file name ending as the others.",
+            );
+        }
+        self.start("Gluing", move |app| {
+            app.jobs.say(format!("Gluing {} books...", files.len()));
+            let progress = |p| {
+                app.jobs.progress(p);
+                !app.jobs.cancelled()
+            };
+            app.jobs.say(match bookworm_breakout::glue(&files, &output, &progress) {
+                Err(e) if e == bookworm_breakout::CANCELLED => "Chickened out of the gluing.".into(),
+                Err(e) => format!("Couldn't glue: {e}"),
+                Ok(line) => line,
+            });
+        })
+    }
+
+    fn collect_bookmarks(&self) {
+        self.jobs.say("Collecting your bookmarks and clips...");
+        let books: Vec<Book> = lock(&self.books).iter().filter(|b| !b.wished).cloned().collect();
+        if books.is_empty() {
+            return self.jobs.say("Look at your shelf first, then collect the bookmarks.");
+        }
+        match shelf::bookmarks(&self.jobs, &books.iter().collect::<Vec<_>>()) {
+            Some(rows) => {
+                *lock(&self.bookmarks) = Some(export::bookmarks_csv(&rows));
+                self.jobs.say(format!(
+                    "Collected {} bookmarks and clips. Download them from Gear up.",
+                    rows.len()
+                ));
+            }
+            None => self.jobs.say("Chickened out of the bookmark export."),
+        }
+    }
+
+    fn books(&self, show: usize, sort: usize, find: &str) -> Resp {
+        let show_by = Show::ALL.get(show).map_or(Show::All, |s| s.0);
+        let sort_by = Sort::ALL.get(sort).map_or(Sort::Author, |s| s.0);
+        let find = find.to_lowercase();
+        let books = lock(&self.books);
+        let mut shown: Vec<Book> = books
+            .iter()
+            .filter(|b| show_by.wants(b))
+            .filter(|b| {
+                let m = &b.meta;
+                find.is_empty()
+                    || [&m.title, &m.author, &m.narrator, &m.series]
+                        .iter()
+                        .any(|t| t.to_lowercase().contains(&find))
+                    || b.mark.tags.iter().any(|t| t.to_lowercase().contains(&find))
+            })
+            .cloned()
+            .collect();
+        shelf::sort(&mut shown, sort_by);
+        Resp::ok(json!({
+            "loaded": !books.is_empty(),
+            "total": books.iter().filter(|b| !b.wished).count(),
+            "books": shown.iter().map(book_json).collect::<Vec<_>>(),
+            "shows": Show::ALL.map(|s| s.1),
+            "sorts": Sort::ALL.map(|s| s.1),
+        }))
+    }
+
+    fn status(&self, since: u64) -> Resp {
+        let mut status = self.jobs.status(since);
+        status["check"] = lock(&self.check).clone();
+        status["signed_in"] = (!audible::accounts().is_empty()).into();
+        Resp::ok(status)
+    }
+
+    fn settings(&self) -> Resp {
+        let s = self.env.settings();
+        Resp::ok(json!({
+            "source": s.source, "output": s.output, "mp3": s.mp3, "split": s.split,
+            "template": s.template, "small_downloads": s.small_downloads,
+            "watch": s.tray, "hours": s.tray_hours,
+            "abs_url": s.abs_url, "abs_library": s.abs_library, "abs_token_set": !s.abs_token.is_empty(),
+            "ntfy": lock(&self.file).ntfy,
+            "downloads": self.env.downloads, "audiobooks": self.env.audiobooks,
+            "has_bookmarks": lock(&self.bookmarks).is_some(),
+        }))
+    }
+
+    fn save_settings(&self, new: route::Settings) -> Resp {
+        let (source, output) = match (
+            config::confine(&self.env.downloads, &new.source),
+            config::confine(&self.env.audiobooks, &new.output),
+        ) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => return Resp::error(400, e),
+        };
+        if !web_address(&new.abs_url) || !web_address(&new.ntfy) {
+            return Resp::error(400, "Addresses should start with http:// or https://");
+        }
+        let mut s = self.env.settings();
+        s.source = source.display().to_string();
+        s.output = output.display().to_string();
+        (s.mp3, s.split, s.small_downloads) = (new.mp3, new.split, new.small_downloads);
+        s.template = if new.template.trim().is_empty() {
+            bookworm_breakout::DEFAULT_TEMPLATE.into()
+        } else {
+            new.template.trim().into()
+        };
+        (s.tray, s.tray_hours) = (new.watch, new.hours);
+        (s.abs_url, s.abs_library) = (new.abs_url.trim().into(), new.abs_library.trim().into());
+        if !new.abs_token.is_empty() {
+            s.abs_token = new.abs_token.trim().into();
+        }
+        s.save();
+        let mut file = lock(&self.file);
+        file.ntfy = new.ntfy.trim().into();
+        if let Err(e) = file.save() {
+            return Resp::error(500, e);
+        }
+        drop(file);
+        self.reflag();
+        if let Some(wake) = lock(&self.wake).as_ref() {
+            let _ = wake.send(Wake::Reschedule);
+        }
+        Resp::ok(json!({"ok": true}))
+    }
+
+    fn sign_in_start(&self, country: &str, adding: bool) -> Resp {
+        match audible::start_sign_in(country) {
+            Ok(pending) => {
+                let url = pending.url.clone();
+                *lock(&self.pending) = Some((pending, adding));
+                Resp::ok(json!({"url": url}))
+            }
+            Err(e) => Resp::error(500, e),
+        }
+    }
+
+    fn sign_in_finish(self: &Arc<Self>, address: String) -> Resp {
+        let Some((pending, adding)) = lock(&self.pending).take() else {
+            return Resp::error(409, "Start the sign-in first.");
+        };
+        // The address holds a one-time code: it is used here and never logged or kept.
+        self.start("Signing in", move |app| {
+            let auth = audible::finish_sign_in(&pending, address.trim());
+            drop(address);
+            let signed = if adding {
+                auth.and_then(|a| a.store_extra()).map(|_| ())
+            } else {
+                auth.and_then(|a| a.store())
+                    .and_then(|()| audible::saved_activation_bytes().map(|_| ()))
+            };
+            app.jobs.say(match signed {
+                Ok(()) if adding => "Another account joined the party. Look again on the shelf.".into(),
+                Ok(()) => "Signed in. Go raid your shelf.".into(),
+                Err(e) => e,
+            });
+        })
+    }
+
+    fn export(&self, html: bool) -> Resp {
+        let books = lock(&self.books);
+        let owned: Vec<&Book> = books.iter().filter(|b| !b.wished).collect();
+        if html {
+            Resp::download("text/html; charset=utf-8", "my-audiobooks.html", export::html(&owned))
+        } else {
+            Resp::download("text/csv; charset=utf-8", "my-audiobooks.csv", export::csv(&owned))
+        }
+    }
+
+    fn mark(&self, m: route::Mark) -> Resp {
+        let f = m.fix;
+        let mark = marks::Mark {
+            stars: m.stars,
+            hidden: m.hidden,
+            tags: marks::tags(&m.tags),
+            fix: marks::Fix {
+                title: f.title,
+                author: f.author,
+                narrator: f.narrator,
+                series: f.series,
+                sequence: f.sequence,
+                year: f.year,
+            },
+        };
+        if let Err(e) = marks::save(&m.asin, &mark) {
+            return Resp::error(500, format!("Couldn't save: {e}"));
+        }
+        if let Some(book) = lock(&self.books).iter_mut().find(|b| b.asin == m.asin) {
+            book.meta = mark.fix.apply(&book.audible);
+            book.mark = mark;
+        }
+        Resp::ok(json!({"ok": true}))
+    }
+
+    fn abs_libraries(&self, a: route::Abs) -> Resp {
+        if !web_address(&a.url) || a.url.is_empty() {
+            return Resp::error(400, "The address should start with http:// or https://");
+        }
+        let token = if a.token.is_empty() {
+            self.env.settings().abs_token
+        } else {
+            a.token
+        };
+        let server = shelf::abs::Server {
+            url: a.url,
+            token,
+            library: String::new(),
+        };
+        match server.libraries() {
+            Ok(list) => Resp::ok(
+                json!({"libraries": list.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()}),
+            ),
+            Err(e) => Resp::error(502, tidy(&e)),
+        }
+    }
+
+    fn cover(&self, asin: &str) -> Resp {
+        let file = platform::cache_dir().join("covers").join(clean(asin));
+        let bytes = fs::read(&file).ok().or_else(|| {
+            let url = lock(&self.books).iter().find(|b| b.asin == asin)?.cover_url.clone();
+            let bytes = fetch_cover(&url)?;
+            let _ = fs::create_dir_all(file.parent()?);
+            let _ = fs::write(&file, &bytes);
+            Some(bytes)
+        });
+        let mime = match bytes.as_deref() {
+            Some([0xff, 0xd8, ..]) => "image/jpeg",
+            Some([0x89, b'P', b'N', b'G', ..]) => "image/png",
+            _ => return Resp::error(404, "No cover."),
+        };
+        Resp::bytes(mime, bytes.unwrap_or_default()).with("Cache-Control", "private, max-age=86400".into())
+    }
+
+    /// Freed books under the audiobooks folder, for the glue picker.
+    fn files(&self) -> Resp {
+        let mut found = Vec::new();
+        glueable(&self.env.audiobooks, &self.env.audiobooks, 5, &mut found);
+        found.sort();
+        Resp::ok(json!({"files": found}))
+    }
+}
+
+fn fetch_cover(url: &str) -> Option<Vec<u8>> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let mut reply = ureq::get(url).call().ok()?;
+    reply.body_mut().with_config().limit(2 << 20).read_to_vec().ok()
+}
+
+fn glueable(root: &Path, dir: &Path, depth: usize, found: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if found.len() >= 5000 {
+            return;
+        }
+        let Ok(kind) = entry.file_type() else { continue };
+        let path = entry.path();
+        if kind.is_dir() && depth > 0 {
+            glueable(root, &path, depth - 1, found);
+        } else if kind.is_file()
+            && path
+                .extension()
+                .is_some_and(|e| ["m4b", "m4a", "mp3"].contains(&e.to_string_lossy().to_lowercase().as_str()))
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            found.push(rel.display().to_string());
+        }
+    }
+}
+
+fn accounts() -> Resp {
+    let list: Vec<Value> = audible::accounts()
+        .iter()
+        .map(|p| json!(audible::Auth::load(p).map_or_else(|_| "an account".into(), |a| a.label())))
+        .collect();
+    let stores: Vec<&str> = audible::LOCALES.iter().map(|l| l.country).collect();
+    Resp::ok(json!({"accounts": list, "stores": stores}))
+}
+
+/// Signs out an added account by renaming its file, as the window does; the main one stays.
+fn drop_account(index: usize) -> Resp {
+    let list = audible::accounts();
+    let Some(path) = list.get(index).filter(|_| index > 0) else {
+        return Resp::error(400, "That one can't be signed out here.");
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    match fs::rename(path, path.with_file_name(format!("{name}.signed-out-{stamp}"))) {
+        Ok(()) => Resp::ok(json!({"ok": true})),
+        Err(e) => Resp::error(500, format!("Couldn't sign out: {e}")),
+    }
+}

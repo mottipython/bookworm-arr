@@ -1,0 +1,104 @@
+//! `bookworm-arr`: serves the web app on `BOOKWORM_BIND` with a handful of worker threads.
+use bookworm_arr::{
+    api::{App, Caller},
+    auth, config,
+    route::{self, MAX_BODY},
+    watch,
+    web::{Resp, SECURITY_HEADERS},
+};
+use std::{io::Read, net::IpAddr, process::ExitCode, sync::Arc, thread};
+use tiny_http::{Header, Request, Response, Server};
+
+const WORKERS: usize = 8;
+
+fn header(rq: &Request, name: &str) -> Option<String> {
+    rq.headers()
+        .iter()
+        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str().to_owned())
+}
+
+fn answer(app: &Arc<App>, rq: &mut Request) -> Resp {
+    let method = rq.method().as_str().to_owned();
+    let url = rq.url().to_owned();
+    if rq.body_length().is_some_and(|n| n > MAX_BODY) {
+        return Resp::error(413, "That's more than a bookworm can chew");
+    }
+    let mut body = Vec::new();
+    if rq.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut body).is_err() {
+        return Resp::error(400, "The request broke off");
+    }
+    let who = Caller {
+        ip: rq.remote_addr().map_or(IpAddr::from([0, 0, 0, 0]), |a| a.ip()),
+        token: header(rq, "Cookie").and_then(|c| route::cookie(&c).map(String::from)),
+        api_key: header(rq, "X-Api-Key"),
+        csrf: header(rq, auth::CSRF_HEADER),
+        post: method == "POST",
+    };
+    match route::parse(&app.env.base, &method, &url, &body) {
+        Ok(route) => app.handle(route, &who),
+        Err((status, why)) => Resp::error(status, why),
+    }
+}
+
+fn serve(app: &Arc<App>, mut rq: Request) {
+    let resp = answer(app, &mut rq);
+    let api = rq.url().contains("/api/");
+    let cache = if api { "no-store" } else { "no-cache" };
+    let mut out = Response::from_data(resp.body).with_status_code(resp.status);
+    let own: Vec<&str> = resp.headers.iter().map(|(name, _)| *name).collect();
+    let headers: Vec<(&str, String)> = [("Content-Type", resp.mime), ("Cache-Control", cache)]
+        .into_iter()
+        .chain(SECURITY_HEADERS)
+        .filter(|(k, _)| !own.contains(k))
+        .map(|(k, v)| (k, v.to_owned()))
+        .chain(resp.headers)
+        .collect();
+    for (name, value) in headers {
+        if let Ok(h) = Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+            out.add_header(h);
+        }
+    }
+    let _ = rq.respond(out);
+}
+
+fn main() -> ExitCode {
+    let env = match config::Env::from_env() {
+        Ok(env) => env,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let server = match Server::http(&env.bind) {
+        Ok(s) => Arc::new(s),
+        Err(e) => {
+            eprintln!("Can't listen on {}: {e}", env.bind);
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("The bookworm is listening on http://{}{}/", env.bind, env.base);
+    let app = match App::new(env) {
+        Ok(app) => Arc::new(app),
+        Err(e) => {
+            eprintln!("Can't write the config folder: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let watcher = Arc::clone(&app);
+    thread::spawn(move || watch::run(watcher));
+    let workers: Vec<_> = (0..WORKERS)
+        .map(|_| {
+            let (server, app) = (Arc::clone(&server), Arc::clone(&app));
+            thread::spawn(move || {
+                while let Ok(rq) = server.recv() {
+                    serve(&app, rq);
+                }
+            })
+        })
+        .collect();
+    for w in workers {
+        let _ = w.join();
+    }
+    ExitCode::SUCCESS
+}

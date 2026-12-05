@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Bookworm Breakout</title>
+<link rel="icon" href="art/mascot.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<main id="gate" class="gate" hidden>
+  <img class="hero" src="art/hero.jpg" alt="The bookworm bursting out of a birdcage">
+  <form id="gate-form" class="card orange">
+    <h1 id="gate-title">Who goes there?</h1>
+    <p id="gate-hint" class="muted">Say the magic word.</p>
+    <input id="gate-password" type="password" autocomplete="current-password" required placeholder="Password">
+    <input id="gate-again" type="password" autocomplete="new-password" placeholder="Once more, with feeling" hidden>
+    <button class="primary" id="gate-go">Let me in</button>
+    <p id="gate-error" class="error" role="alert"></p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header class="top">
+    <img id="mascot" class="mascot" src="art/mascot.svg" alt="">
+    <div class="brand">
+      <h1>Bookworm Breakout</h1>
+      <p class="muted tagline">Springs your audiobooks from their cages.</p>
+    </div>
+    <div id="busy" class="busy" hidden><div class="chomp" aria-hidden="true"></div><span id="busy-name"></span></div>
+    <button id="logout" class="ghost small">Log out</button>
+  </header>
+
+  <nav class="tabs">
+    <button data-tab="shelf" class="tab on">Shelf</button>
+    <button data-tab="accounts" class="tab">Library card</button>
+    <button data-tab="glue" class="tab">Glue</button>
+    <button data-tab="gear" class="tab">Gear up</button>
+  </nav>
+
+  <section id="tab-shelf" class="panel">
+    <div class="card teal toolbar">
+      <input id="find" type="search" placeholder="Hunt for a title, author, narrator, series or tag">
+      <select id="show" aria-label="Show"></select>
+      <select id="sort" aria-label="Sort by"></select>
+    </div>
+    <div class="actions">
+      <button id="refresh">Show me my books!</button>
+      <button id="pick-all" class="ghost">Pick all shown</button>
+      <button id="pick-none" class="ghost">Pick none</button>
+      <span class="spacer"></span>
+      <button id="grab" class="ghost">Just grab</button>
+      <button id="bust" class="primary">Bust 'em all out!</button>
+      <button id="grab-new" class="teal-button">Grab the new stuff</button>
+    </div>
+    <p id="count" class="muted"></p>
+    <div id="books" class="books"></div>
+    <div id="empty" class="empty" hidden>
+      <img src="art/empty.webp" alt="The bookworm asleep in a hammock">
+      <h2 id="empty-title">The bookworm is napping. zzz</h2>
+      <p id="empty-hint" class="muted">Poke it with "Show me my books!" to see your shelf.</p>
+    </div>
+  </section>
+
+  <section id="tab-accounts" class="panel" hidden>
+    <div class="card orange">
+      <h2>Your library card</h2>
+      <ul id="accounts" class="plain"></ul>
+      <div class="row">
+        <label>Store <select id="store"></select></label>
+        <label class="check"><input id="adding" type="checkbox"> This is another account</label>
+        <button id="sign-in" class="primary">Sign me in</button>
+      </div>
+      <div id="sign-in-steps" hidden>
+        <ol>
+          <li>Open <a id="amazon-link" href="#" target="_blank" rel="noopener noreferrer">Amazon's sign-in page</a> and sign in.</li>
+          <li>You'll land on an error page. That's expected: the page is meant for the Audible app.</li>
+          <li>Copy that page's whole address and paste it here.</li>
+        </ol>
+        <input id="landing" type="password" autocomplete="off" placeholder="https://www.amazon.../ap/maplanding?...">
+        <div class="row">
+          <button id="finish-sign-in" class="primary">Done, let me in</button>
+          <button id="never-mind" class="ghost">Never mind</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-glue" class="panel" hidden>
+    <div class="card pink">
+      <h2>Glue books together</h2>
+      <p class="muted">Tick freed books in the order they should play. No re-encoding, chapters kept.</p>
+      <ol id="glue-order" class="glue-order"></ol>
+      <div class="row">
+        <input id="glue-name" type="text" placeholder="Author/Glued book.m4b">
+        <button id="glue-go" class="primary">Glue 'em</button>
+        <button id="glue-reload" class="ghost">Look again</button>
+      </div>
+      <ul id="glue-files" class="plain files"></ul>
+    </div>
+  </section>
+
+  <section id="tab-gear" class="panel" hidden>
+    <form id="settings" class="card teal">
+      <h2>Where things go</h2>
+      <label>Stash downloads in <input name="source" type="text"></label>
+      <label>Freed books go to <input name="output" type="text"></label>
+      <label>Folder layout <input name="template" type="text" placeholder="{author}/{title}"></label>
+      <p class="muted small">Also {series} {sequence} {narrator} {year}.</p>
+      <h2>How they come out</h2>
+      <label class="check"><input name="mp3" type="checkbox"> MP3 instead of M4B (re-encodes, slower)</label>
+      <label class="check"><input name="split" type="checkbox"> One file per chapter</label>
+      <label class="check"><input name="small_downloads" type="checkbox"> Pocket size downloads (32 kbps instead of 128)</label>
+      <h2>The watcher</h2>
+      <label class="check"><input name="watch" type="checkbox"> Check for new books on its own</label>
+      <label>Every <input name="hours" type="number" min="1" max="168" class="narrow"> hours</label>
+      <label>Shout at this ntfy topic when the self-check fails <input name="ntfy" type="url" placeholder="https://ntfy.sh/my-secret-topic"></label>
+      <div class="row">
+        <button type="button" id="check-now" class="ghost">Self-check now</button>
+        <span id="check-result" class="muted"></span>
+      </div>
+      <h2>Audiobookshelf</h2>
+      <label>Address <input name="abs_url" type="url" placeholder="http://audiobookshelf:80"></label>
+      <label>API token <input name="abs_token" type="password" autocomplete="off" placeholder="leave empty to keep the saved one"></label>
+      <div class="row">
+        <label>Library <select name="abs_library"></select></label>
+        <button type="button" id="abs-find" class="ghost">Find libraries</button>
+      </div>
+      <button class="primary">Save the gear</button>
+    </form>
+
+    <div class="card orange">
+      <h2>Take stuff home</h2>
+      <div class="row">
+        <a class="button ghost" href="api/export.csv" download>Shelf as a spreadsheet</a>
+        <a class="button ghost" href="api/export.html" download>Shelf as a web page</a>
+      </div>
+      <div class="row">
+        <button id="collect-bookmarks" class="ghost">Collect bookmarks and clips</button>
+        <a id="bookmarks-link" class="button ghost" href="api/bookmarks.csv" download hidden>Download bookmarks</a>
+      </div>
+    </div>
+
+    <div class="card pink">
+      <h2>Keys to the cage</h2>
+      <p class="muted">The API key is for scripts: send it as an <code>X-Api-Key</code> header, plus <code>X-Bookworm: 1</code> on POSTs.</p>
+      <div class="row">
+        <input id="api-key" type="password" readonly aria-label="API key">
+        <button id="show-key" class="ghost">Show</button>
+        <button id="new-key" class="ghost">New key</button>
+      </div>
+      <form id="password-form" class="row">
+        <input id="old-password" type="password" autocomplete="current-password" placeholder="Current password" required>
+        <input id="new-password" type="password" autocomplete="new-password" placeholder="New password (10+ characters)" required minlength="10">
+        <button class="ghost">Change password</button>
+      </form>
+    </div>
+  </section>
+
+  <footer class="log card">
+    <div class="log-head">
+      <strong>What the worm is up to</strong>
+      <span class="spacer"></span>
+      <button id="cancel" class="danger small" hidden>Chicken out</button>
+    </div>
+    <div class="bar"><div id="progress"></div></div>
+    <ol id="log"></ol>
+  </footer>
+</div>
+
+<div id="oops" class="oops" hidden>
+  <div class="card pink">
+    <img src="art/oops.webp" alt="The bookworm tangled in cable">
+    <h2>Well, that went sideways.</h2>
+    <p id="oops-text"></p>
+    <button id="oops-close" class="primary">Untangle me</button>
+  </div>
+</div>
+
+<dialog id="edit">
+  <form id="edit-form" method="dialog" class="edit">
+    <h2 id="edit-title">Fix this one</h2>
+    <div class="stars" id="stars" role="radiogroup" aria-label="Stars"></div>
+    <label>Tags <input name="tags" type="text" placeholder="sci-fi, re-read"></label>
+    <label class="check"><input name="hidden" type="checkbox"> Hide it from the shelf</label>
+    <p class="muted small">Fixes to Audible's details. Empty keeps Audible's.</p>
+    <label>Title <input name="title" type="text"></label>
+    <label>Author <input name="author" type="text"></label>
+    <label>Narrator <input name="narrator" type="text"></label>
+    <label>Series <input name="series" type="text"></label>
+    <label>Number <input name="sequence" type="text"></label>
+    <label>Year <input name="year" type="text"></label>
+    <div class="row">
+      <button value="save" class="primary">Save</button>
+      <button value="cancel" class="ghost" formnovalidate>Never mind</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="confetti" class="confetti" aria-hidden="true"></div>
+</body>
+</html>

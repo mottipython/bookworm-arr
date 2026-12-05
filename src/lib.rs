@@ -1,0 +1,8 @@
+//! Bookworm Breakout as a web app: a small synchronous HTTP server around the shared shelf.
+pub mod api;
+pub mod auth;
+pub mod config;
+pub mod jobs;
+pub mod route;
+pub mod watch;
+pub mod web;
