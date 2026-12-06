@@ -176,7 +176,7 @@ async function loadStats() {
   const names = (list) => list.map((r) => `${r.name} (${hours(r.hours)})`).join(", ");
   if (s.top_authors.length) rows.push(["Top authors", names(s.top_authors)]);
   if (s.top_narrators.length) rows.push(["Top narrators", names(s.top_narrators)]);
-  if (s.complete_series.length) rows.push(["Series you own whole", s.complete_series.map((c) => c.name).join(", ")]);
+  if (s.complete_series.length) rows.push(["Series with no gaps", s.complete_series.map((c) => `${c.name} (1-${c.count})`).join(", ")]);
   if (s.podcasts.episodes) rows.push(["Podcasts", `${s.podcasts.episodes} episodes of ${s.podcasts.shows} shows, ${hours(s.podcasts.hours_heard)} heard`]);
   $("stats-body").replaceChildren(el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
   box.hidden = false;
