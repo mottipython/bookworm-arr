@@ -23,8 +23,8 @@ COPY --from=build /src/bookworm-breakout-core/packaging/fetch-ffmpeg.sh /fetch-f
 RUN bash /fetch-ffmpeg.sh linux /ffmpeg
 
 FROM debian:bookworm-slim
-# tini as PID 1 passes on SIGTERM, so `docker stop` is quick.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata tini \
+# tini as PID 1 passes on SIGTERM, so `docker stop` is quick. The upgrade pulls in base-image security fixes.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates tzdata tini \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /ffmpeg/ffmpeg /ffmpeg/ffprobe /usr/local/bin/
 COPY --from=ffmpeg /ffmpeg/LICENSE-ffmpeg.txt /ffmpeg/FFMPEG-SOURCE.txt /usr/share/doc/bookworm-arr/
