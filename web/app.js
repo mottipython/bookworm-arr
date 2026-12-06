@@ -145,6 +145,41 @@ async function loadBooks() {
   state.books = data.books;
   drawBooks(data);
   loadStorage();
+  loadFailed();
+  loadStats();
+}
+
+// "Retry failed (N)", with each book's reason in the tooltip.
+async function loadFailed() {
+  const data = await api("failed").catch(() => null);
+  const button = $("retry-failed");
+  const list = data ? data.failed : [];
+  button.hidden = !list.length;
+  button.textContent = `Retry failed (${list.length})`;
+  button.title = list.map((f) => `${f.title}: ${f.why}`).join("\n");
+}
+
+$("retry-failed").addEventListener("click", job("retry-failed"));
+
+const hours = (h) => `${Math.round(h).toLocaleString()} h`;
+
+async function loadStats() {
+  const s = await api("stats").catch(() => null);
+  const box = $("stats");
+  if (!s || !s.books) { box.hidden = true; return; }
+  const rows = [
+    ["Books", `${s.books} (${s.freed} freed, ${s.finished} finished)`],
+    ["Listening on the shelf", hours(s.hours_total)],
+    ["Heard so far", hours(s.hours_heard)],
+  ];
+  if (s.longest) rows.push(["Longest", `${s.longest.title} (${hours(s.longest.hours)})`]);
+  const names = (list) => list.map((r) => `${r.name} (${hours(r.hours)})`).join(", ");
+  if (s.top_authors.length) rows.push(["Top authors", names(s.top_authors)]);
+  if (s.top_narrators.length) rows.push(["Top narrators", names(s.top_narrators)]);
+  if (s.complete_series.length) rows.push(["Series you own whole", s.complete_series.map((c) => c.name).join(", ")]);
+  if (s.podcasts.episodes) rows.push(["Podcasts", `${s.podcasts.episodes} episodes of ${s.podcasts.shows} shows, ${hours(s.podcasts.hours_heard)} heard`]);
+  $("stats-body").replaceChildren(el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+  box.hidden = false;
 }
 
 function size(bytes) {
@@ -716,7 +751,7 @@ async function poll() {
   const bar = $("progress");
   bar.classList.toggle("unknown", Boolean(status.busy) && status.progress === null);
   bar.style.width = status.busy && status.progress !== null ? Math.round(status.progress * 100) + "%" : "";
-  for (const id of ["refresh", "grab", "bust", "grab-new", "glue-go", "collect-bookmarks", "finish-sign-in"]) {
+  for (const id of ["refresh", "grab", "bust", "grab-new", "retry-failed", "glue-go", "collect-bookmarks", "finish-sign-in"]) {
     $(id).disabled = Boolean(status.busy);
   }
   drawCheck(status.check);

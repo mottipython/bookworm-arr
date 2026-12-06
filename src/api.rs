@@ -254,6 +254,12 @@ impl App {
             Route::Cover(asin) => self.cover(&asin),
             Route::Files => self.files(),
             Route::Storage => self.storage(),
+            Route::Stats => Resp::ok(json!(shelf::stats::stats(&lock(&self.books)))),
+            Route::Failed => self.failed(),
+            Route::RetryFailed => self.start("Trying the failed ones again", |app| {
+                let line = app.retry_failed();
+                app.jobs.say(line);
+            }),
             Route::CleanStorage => self.start("Clearing out the cage", |app| app.clean_storage()),
             Route::Listen => Resp::ok(json!({"books": listen::library(&self.output())})),
             Route::Audio(path) => self.audio(&path, who.range.as_deref()),
@@ -434,10 +440,54 @@ impl App {
         self.grab_now(&picked, true).summary(picked.len())
     }
 
+    /// Grabs the books that failed last time and haven't been freed since.
+    fn retry_failed(&self) -> String {
+        if audible::accounts().is_empty() {
+            return "Not signed in to Audible.".into();
+        }
+        self.load();
+        let picked: Vec<(String, String)> = {
+            let mut books = lock(&self.books);
+            if shelf::pick_failed(&mut books) == 0 {
+                return "Nothing failed last time.".into();
+            }
+            books
+                .iter()
+                .filter(|b| b.picked)
+                .map(|b| (b.asin.clone(), b.meta.title.clone()))
+                .collect()
+        };
+        self.grab_now(&picked, true).summary(picked.len())
+    }
+
+    /// The books that failed last time, with why, for the shelf's "Retry failed" button.
+    fn failed(&self) -> Resp {
+        let books = lock(&self.books);
+        let list: Vec<_> = shelf::failures()
+            .into_iter()
+            .filter_map(|(asin, why)| {
+                let book = books.iter().find(|b| b.asin == asin);
+                (!book.is_some_and(|b| b.freed)).then(|| {
+                    let title = book.map_or_else(|| asin.clone(), |b| b.meta.title.clone());
+                    json!({"asin": asin, "title": title, "why": why})
+                })
+            })
+            .collect();
+        Resp::ok(json!({ "failed": list }))
+    }
+
     fn grab_now(&self, picked: &[(String, String)], convert: bool) -> shelf::Tally {
         let s = self.env.settings();
         let metas = shelf::metas(&lock(&self.books));
         let (options, abs) = (Self::options(&s), s.shelf());
+        let mut books = lock(&self.books).clone();
+        for book in &mut books {
+            book.picked = picked.iter().any(|(asin, _)| *asin == book.asin);
+        }
+        let output = convert.then_some(Path::new(&s.output));
+        for line in shelf::preflight::check(&books, Path::new(&s.source), output, &options, s.small_downloads) {
+            self.jobs.say(format!("Heads up: {line}"));
+        }
         let out = convert.then_some((Path::new(&s.output), &options, &metas, &abs));
         let tally = shelf::grab_books(&self.jobs, picked, Path::new(&s.source), s.small_downloads, out);
         if convert {

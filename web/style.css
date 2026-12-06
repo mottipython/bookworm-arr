@@ -46,6 +46,10 @@ code { background: var(--deep); padding: 0 .3em; border-radius: 4px; }
   padding: 16px;
   margin: 0 0 16px;
 }
+.stats summary { cursor: pointer; font-weight: bold; }
+.stats dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0 0; }
+.stats dt { color: var(--muted); }
+.stats dd { margin: 0; }
 .card.teal { border-color: var(--teal); box-shadow: 5px 5px 0 #2bd4c455; }
 .card.pink { border-color: var(--pink); box-shadow: 5px 5px 0 #ff5c7a55; }
 

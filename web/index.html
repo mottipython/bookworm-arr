@@ -56,9 +56,14 @@
       <button id="grab" class="ghost">Just grab</button>
       <button id="bust" class="primary">Bust 'em all out!</button>
       <button id="grab-new" class="teal-button">Grab the new stuff</button>
+      <button id="retry-failed" class="ghost" hidden></button>
     </div>
     <p id="count" class="muted"></p>
     <p id="storage" class="muted small" hidden><span id="storage-text"></span> <button id="storage-clean" class="small ghost" hidden></button></p>
+    <details id="stats" class="card stats" hidden>
+      <summary>Your shelf in numbers</summary>
+      <div id="stats-body"></div>
+    </details>
     <div id="books" class="books"></div>
     <div id="empty" class="empty" hidden>
       <img src="art/empty.webp" alt="The bookworm asleep in a hammock">
