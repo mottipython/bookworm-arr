@@ -366,7 +366,7 @@ impl App {
     /// Marks again which books are grabbed and freed.
     fn reflag(&self) {
         let s = self.env.settings();
-        shelf::refresh(&mut lock(&self.books), &s.source, &s.output, &s.template);
+        shelf::refresh(&mut lock(&self.books), &s.source, &s.output);
     }
 
     fn load(&self) {
