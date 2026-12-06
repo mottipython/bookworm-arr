@@ -119,6 +119,13 @@ impl Hooks {
         [&next.jellyfin_url, &next.plex_url, &next.webhook]
             .into_iter()
             .try_for_each(|u| check_url(u))?;
+        // The refresh path goes on the end of a server address, so it can't carry a query.
+        if [&next.jellyfin_url, &next.plex_url]
+            .iter()
+            .any(|u| u.contains(['?', '#']))
+        {
+            return Err("Give Jellyfin and Plex just the server address, with no ? or # part.".into());
+        }
         *self = next;
         Ok(())
     }
@@ -276,6 +283,14 @@ mod tests {
         };
         h.update(moved).unwrap();
         assert!(h.jellyfin_key.is_empty(), "a new address must not inherit the old key");
+        let with_query = HookSettings {
+            jellyfin_url: "http://jf:8096/?api_key=x".into(),
+            ..form(None, None)
+        };
+        assert!(
+            h.clone().update(with_query).is_err(),
+            "a server address can't carry a query"
+        );
         h.jellyfin_url = "http://jf:8096/?api_key=leak#x".into();
         assert_eq!(h.public()["jellyfin_url"], "http://jf:8096/");
     }

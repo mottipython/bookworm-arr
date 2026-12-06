@@ -578,7 +578,8 @@ $("hooks").addEventListener("submit", guarded(async (event) => {
   const form = $("hooks");
   const body = { jellyfin_url: form.jellyfin_url.value, plex_url: form.plex_url.value };
   for (const field of Object.keys(HOOK_SECRETS)) {
-    body[field] = forget.has(field) ? "" : form[field].value || null;
+    // A newly typed secret wins over an earlier "Forget".
+    body[field] = form[field].value || (forget.has(field) ? "" : null);
   }
   await api("hooks", body);
   say("Hooks saved.", "good");
