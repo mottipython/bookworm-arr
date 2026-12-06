@@ -10,6 +10,7 @@
 - [x] Watcher every N hours with a read-only self-check that alerts ntfy on failure.
 - [x] Web UI in the window app's voice and colours, with the Gemini art; mobile layout.
 - [x] Dockerfile, entrypoint, compose example, CI, image build, Trivy, fuzzing, Dependabot.
+- [x] `BOOKWORM_TRUSTED_PROXIES`: the login brake is per visitor behind a reverse proxy.
 - [ ] Try it by hand in a browser against a real account (sign-in, grab, bust out, ABS rescan).
 - [ ] Build and run the image for real (arm64 too), then tag v0.1.0.
 
@@ -17,5 +18,4 @@
 
 - Core as a git dependency (see CONTEXT.md).
 - Server-sent events instead of polling, if polling ever feels slow.
-- Trust `X-Forwarded-For` from a configured proxy, so the login brake works per client behind a proxy.
 - Player in the browser.

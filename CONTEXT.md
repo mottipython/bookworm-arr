@@ -5,9 +5,10 @@
 - Core: `bookworm-breakout` crate, built with `default-features = false` (no window, sound or keyring). Path
   dependency on `../bookworm-breakout-core`, pinned to the core's release tag (`CORE_REF`, now `v1.0.0`) in the
   workflows and the `Dockerfile`. Bump `CORE_REF` in all four places when the core releases.
-- `src/route.rs` turns method + URL + body into a checked `Route` (pure; fuzzed by `fuzz/fuzz_targets/http_input.rs`).
+- `src/route.rs` turns method + URL + body into a checked `Route` (pure; fuzzed by `fuzz/fuzz_targets/http_input.rs`, with `proxy.rs`).
   `src/api.rs` runs routes (`App::handle`: login gate, CSRF header, session-only routes). `src/auth.rs` password hash,
-  sessions, API key, login brake. `src/jobs.rs` the single job and its log (the core's `Report`). `src/watch.rs` the
+  sessions, API key, login brake. `src/proxy.rs` resolves the client address from `X-Forwarded-For` only
+  when the peer is in `BOOKWORM_TRUSTED_PROXIES` (pure; unit-tested and fuzzed). `src/jobs.rs` the single job and its log (the core's `Report`). `src/watch.rs` the
   watcher and self-check/ntfy. `src/config.rs` env, `server.json`, folder confinement. `src/web.rs` embedded files
   and `Resp`; `main.rs` adds the security headers.
 - Web: `web/index.html`, `web/app.js` (plain DOM, `textContent` only), `web/style.css`. Art: `web/art/hero.jpg`,

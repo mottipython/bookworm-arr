@@ -58,6 +58,7 @@ A fuller example with Audiobookshelf beside it is in [docker-compose.example.yml
 | `BOOKWORM_BIND` | `0.0.0.0:8484` | Address and port to listen on. Outside Docker the default is `127.0.0.1:8484`. |
 | `BOOKWORM_BASE_URL` | empty | Path prefix behind a reverse proxy, such as `/bookworm`. |
 | `BOOKWORM_SECURE_COOKIES` | `0` | Set to `1` when the page is served over https, so the login cookie is `Secure`. |
+| `BOOKWORM_TRUSTED_PROXIES` | empty | Comma-separated addresses or CIDR ranges of your reverse proxies, such as `172.18.0.0/16`. Requests from them are judged by `X-Forwarded-For`, so the login lockout is per visitor. Empty ignores the header. |
 | `PUID`, `PGID` | `1000` | The user the bookworm runs as. It owns `/config`; make sure it can write `/downloads` and `/audiobooks`. |
 | `TZ` | `Etc/UTC` | Time zone for the log and the watcher. |
 | `BOOKWORM_CONFIG_DIR`, `AUDIBLE_CONFIG_DIR`, `BOOKWORM_CACHE_DIR` | `/config`, `/config/audible`, `/config/cache` | Where things are kept. |

@@ -20,7 +20,11 @@ Only the latest release receives fixes.
   `BOOKWORM_SECURE_COOKIES=1`. The server keeps only each token's SHA-256. Sessions end after 12 hours idle or
   7 days, on logout, and all of them on a password change.
 - **Guessing.** Five wrong passwords from one address lock that address out for 30 seconds, doubling up to 15 minutes.
-  Behind a reverse proxy every request comes from the proxy's address, so the lock is shared.
+  Behind a reverse proxy every request comes from the proxy's address, so the lock is shared, unless
+  `BOOKWORM_TRUSTED_PROXIES` lists the proxy. Then, and only for requests whose socket peer is in that list, the
+  address comes from `X-Forwarded-For`, read right to left past trusted proxies (at most 16 hops); an unreadable
+  entry falls back to the peer. Make sure the proxy appends to or replaces the header, and that nothing else on
+  the listed addresses can reach the port.
 - **API key.** 256 random bits, made on first run, shown only to a logged-in browser (never to the key itself), and
   replaceable from **Gear up**. Compared by digest.
 - **CSRF.** Everything that changes state is a `POST` that needs a session or the API key **and** the
