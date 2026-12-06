@@ -6,5 +6,6 @@ pub mod jobs;
 pub mod listen;
 pub mod proxy;
 pub mod route;
+pub mod updates;
 pub mod watch;
 pub mod web;

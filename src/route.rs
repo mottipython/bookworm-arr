@@ -165,6 +165,11 @@ pub enum Route {
     SignInStart(SignInStart),
     SignInFinish(SignInFinish),
     DropAccount(Index),
+    /// Moves the whole sign-in folder aside, as the window's "Switch account" does.
+    SignOutMain,
+    /// Deletes audible-cli's plain `audible.json` left next to a sealed sign-in.
+    DropPlainCopy,
+    Version,
     Refresh,
     Grab(Grab),
     GrabNew,
@@ -369,6 +374,7 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("GET", "/api/status") => Route::Status { since: number("since") },
         ("GET", "/api/settings") => Route::Settings,
         ("GET", "/api/accounts") => Route::Accounts,
+        ("GET", "/api/version") => Route::Version,
         ("GET", "/api/apikey") => Route::ApiKey,
         ("GET", "/api/export.csv") => Route::Export { html: false },
         ("GET", "/api/export.html") => Route::Export { html: true },
@@ -394,6 +400,8 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("POST", "/api/signin/start") => Route::SignInStart(body(raw)?),
         ("POST", "/api/signin/finish") => Route::SignInFinish(body(raw)?),
         ("POST", "/api/accounts/drop") => Route::DropAccount(body(raw)?),
+        ("POST", "/api/accounts/sign-out") => Route::SignOutMain,
+        ("POST", "/api/accounts/drop-plain") => Route::DropPlainCopy,
         ("POST", "/api/refresh") => Route::Refresh,
         ("POST", "/api/grab") => Route::Grab(body(raw)?),
         ("POST", "/api/grab-new") => Route::GrabNew,

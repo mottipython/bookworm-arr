@@ -98,6 +98,7 @@ function enter() {
   loadBooks();
   loadAccounts();
   loadSettings();
+  loadVersion();
   poll();
 }
 
@@ -114,6 +115,7 @@ for (const tab of document.querySelectorAll(".tab")) {
     for (const panel of document.querySelectorAll(".panel")) panel.hidden = panel.id !== "tab-" + tab.dataset.tab;
     if (tab.dataset.tab === "glue") loadFiles();
     if (tab.dataset.tab === "listen") loadListen();
+    if (tab.dataset.tab === "gear") loadVersion();
   });
 }
 
@@ -398,6 +400,8 @@ async function loadAccounts() {
     el("span", { textContent: "Signed in: " + label }),
     i > 0 ? el("button", { class: "ghost small", textContent: "Sign this one out", onclick: job2("accounts/drop", { index: i }, loadAccounts) }) : null)));
   if (!data.accounts.length) $("accounts").append(el("li", { class: "muted", textContent: "No library card yet. Pick your store and sign in." }));
+  $("sign-out-main").hidden = !data.accounts.length;
+  $("plain-left").hidden = !data.plain_left;
   fillSelect($("store"), data.stores, true);
   $("adding").checked = data.accounts.length > 0;
 }
@@ -421,6 +425,21 @@ $("finish-sign-in").addEventListener("click", guarded(async () => {
   await api("signin/finish", { address });
   $("sign-in-steps").hidden = true;
   poll();
+}));
+
+$("sign-out-main").addEventListener("click", guarded(async () => {
+  if (!confirm("Sign out the main account? Added accounts go with it. The old sign-in folder is kept as a backup next to it.")) return;
+  await api("accounts/sign-out", {});
+  state.picked.clear();
+  loadAccounts();
+  loadBooks();
+  poll();
+}));
+
+$("drop-plain").addEventListener("click", guarded(async () => {
+  if (!confirm("Delete the unlocked audible.json? audible-cli will need its own sign-in after this.")) return;
+  await api("accounts/drop-plain", {});
+  loadAccounts();
 }));
 
 $("never-mind").addEventListener("click", () => {
@@ -484,6 +503,14 @@ async function loadSettings() {
   }
   select.value = s.abs_library;
   $("bookmarks-link").hidden = !s.has_bookmarks;
+}
+
+async function loadVersion() {
+  const v = await api("version").catch(() => null);
+  if (!v) return;
+  $("version").textContent = `Bookworm-arr ${v.version}` + (v.checks ? "" : " (update check is off)");
+  $("update-link").textContent = v.newer ? `${v.latest} is out. Have a look.` : "";
+  $("update-link").hidden = !v.newer;
 }
 
 $("settings").addEventListener("submit", guarded(async (event) => {

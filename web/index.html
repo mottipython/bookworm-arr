@@ -96,6 +96,13 @@
     <div class="card orange">
       <h2>Your library card</h2>
       <ul id="accounts" class="plain"></ul>
+      <div id="plain-left" hidden>
+        <p class="muted small">Your sign-in is sealed now, but audible-cli's unlocked copy (<code>audible.json</code>) is still next to it. Remove it unless audible-cli uses this folder too.</p>
+        <button id="drop-plain" class="ghost small">Remove the unlocked copy</button>
+      </div>
+      <div class="row">
+        <button id="sign-out-main" class="danger small" hidden>Sign out main account</button>
+      </div>
       <div class="row">
         <label>Store <select id="store"></select></label>
         <label class="check"><input id="adding" type="checkbox"> This is another account</label>
@@ -184,6 +191,7 @@
         <input id="new-password" type="password" autocomplete="new-password" placeholder="New password (10+ characters)" required minlength="10">
         <button class="ghost">Change password</button>
       </form>
+      <p class="muted small"><span id="version"></span> <a id="update-link" href="https://github.com/mottipython/bookworm-arr/releases/latest" target="_blank" rel="noopener noreferrer" hidden></a></p>
     </div>
   </section>
 

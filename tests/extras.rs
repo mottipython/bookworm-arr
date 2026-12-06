@@ -12,7 +12,7 @@ use std::{
     fs,
     net::IpAddr,
     path::PathBuf,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 
 const KEY: &str = "test-key";
@@ -59,10 +59,40 @@ fn app() -> &'static Arc<App> {
     })
 }
 
+/// Tests that change the Audible folder take turns.
+fn audible_folder() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A logged-in browser's session token, made once by setting the password.
+fn session() -> &'static str {
+    static TOKEN: OnceLock<String> = OnceLock::new();
+    TOKEN.get_or_init(|| {
+        let resp = call(
+            "POST",
+            "/api/setup",
+            r#"{"password":"a long enough password"}"#,
+            None,
+            true,
+        );
+        let cookie = resp.headers.iter().find(|(n, _)| *n == "Set-Cookie").unwrap().1.clone();
+        route::cookie(&cookie).unwrap().to_owned()
+    })
+}
+
 fn call(method: &str, url: &str, body: &str, key: Option<&str>, csrf: bool) -> Resp {
+    as_caller(method, url, body, key, None, csrf)
+}
+
+fn browser(method: &str, url: &str, body: &str, csrf: bool) -> Resp {
+    as_caller(method, url, body, None, Some(session()), csrf)
+}
+
+fn as_caller(method: &str, url: &str, body: &str, key: Option<&str>, token: Option<&str>, csrf: bool) -> Resp {
     let who = Caller {
         ip: IpAddr::from([127, 0, 0, 1]),
-        token: None,
+        token: token.map(String::from),
         api_key: key.map(String::from),
         csrf: csrf.then(|| "1".into()),
         writes: method != "GET",
@@ -86,6 +116,7 @@ fn freed_books_carry_their_asin() {
 
 #[test]
 fn audible_position_needs_login_csrf_and_a_sign_in() {
+    let _turn = audible_folder();
     let get = format!("/api/audible/position?asin={ASIN}");
     let put = format!(r#"{{"asin":"{ASIN}","seconds":61}}"#);
     assert_eq!(call("GET", &get, "", None, false).status, 401);
@@ -98,4 +129,52 @@ fn audible_position_needs_login_csrf_and_a_sign_in() {
     );
     assert_eq!(call("GET", &get, "", Some(KEY), false).status, 409);
     assert_eq!(call("PUT", "/api/audible/position", &put, Some(KEY), true).status, 409);
+}
+
+fn audible_dir() -> PathBuf {
+    temp().join("config/audible")
+}
+
+#[test]
+fn signing_out_is_for_a_logged_in_browser_and_keeps_a_backup() {
+    let _turn = audible_folder();
+    for path in ["/api/accounts/sign-out", "/api/accounts/drop-plain"] {
+        assert_eq!(call("POST", path, "", None, true).status, 401, "{path}");
+        assert_eq!(call("POST", path, "", Some(KEY), true).status, 403, "{path}");
+        assert_eq!(browser("POST", path, "", false).status, 403, "{path}");
+        assert_eq!(call("GET", path, "", Some(KEY), false).status, 404, "{path}");
+    }
+    assert_eq!(browser("POST", "/api/accounts/sign-out", "", true).status, 409);
+    assert_eq!(browser("POST", "/api/accounts/drop-plain", "", true).status, 404);
+
+    fs::create_dir_all(audible_dir()).unwrap();
+    fs::write(audible_dir().join("bookworm-sign-in.sealed"), b"sealed").unwrap();
+    fs::write(audible_dir().join("audible.json"), b"{}").unwrap();
+    assert_eq!(
+        json(&call("GET", "/api/accounts", "", Some(KEY), false))["plain_left"],
+        true
+    );
+    assert_eq!(browser("POST", "/api/accounts/drop-plain", "", true).status, 200);
+    assert!(!audible_dir().join("audible.json").exists());
+    assert!(audible_dir().join("bookworm-sign-in.sealed").exists());
+    assert_eq!(
+        json(&call("GET", "/api/accounts", "", Some(KEY), false))["plain_left"],
+        false
+    );
+
+    let resp = browser("POST", "/api/accounts/sign-out", "", true);
+    assert_eq!(resp.status, 200);
+    let backup = PathBuf::from(json(&resp)["backup"].as_str().unwrap());
+    assert!(backup.join("bookworm-sign-in.sealed").exists());
+    assert!(backup.starts_with(temp().join("config")));
+    assert!(!audible_dir().exists());
+}
+
+#[test]
+fn version_without_asking_github() {
+    assert_eq!(call("GET", "/api/version", "", None, false).status, 401);
+    let v = json(&call("GET", "/api/version", "", Some(KEY), false));
+    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(v["checks"], false);
+    assert_eq!(v["latest"], Value::Null);
 }
