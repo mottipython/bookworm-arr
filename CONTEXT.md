@@ -3,8 +3,8 @@
 - Bookworm Breakout as a web app for Docker beside the *arr stack. Synchronous: `tiny_http`, 8 worker threads, one
   job thread at a time, the watcher thread. No async runtime, no npm.
 - Core: `bookworm-breakout` crate, built with `default-features = false` (no window, sound or keyring). Path
-  dependency on `../bookworm-breakout-core` (branch `arr-server`) until that is merged; then switch Cargo.toml to a git
-  dependency, drop the second checkout in `ci.yml`/`security.yml` and the clone in the `Dockerfile`.
+  dependency on `../bookworm-breakout-core`, pinned to the core's release tag (`CORE_REF`, now `v1.0.0`) in the
+  workflows and the `Dockerfile`. Bump `CORE_REF` in all four places when the core releases.
 - `src/route.rs` turns method + URL + body into a checked `Route` (pure; fuzzed by `fuzz/fuzz_targets/http_input.rs`).
   `src/api.rs` runs routes (`App::handle`: login gate, CSRF header, session-only routes). `src/auth.rs` password hash,
   sessions, API key, login brake. `src/jobs.rs` the single job and its log (the core's `Report`). `src/watch.rs` the

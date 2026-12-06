@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 # Bookworm Breakout as a web app. Build from this folder:
 #   docker build -t bookworm-arr .
-# The shared core comes from GitHub (CORE_REF) until it is a git dependency in Cargo.toml.
+# The shared core comes from GitHub at the pinned tag CORE_REF.
 
 FROM rust:1-slim-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake clang pkg-config \
     && rm -rf /var/lib/apt/lists/*
 ARG CORE_REPO=https://github.com/mottipython/bookworm-breakout.git
-ARG CORE_REF=arr-server
+ARG CORE_REF=v1.0.0
 WORKDIR /src
 RUN git clone --depth 1 --branch "$CORE_REF" "$CORE_REPO" bookworm-breakout-core
 COPY . bookworm-arr

@@ -8,9 +8,9 @@ on:
 permissions:
   contents: read
 
-# The core is a path dependency (../bookworm-breakout-core) for now, so both repos are checked out side by side.
+# The core is a path dependency (../bookworm-breakout-core) pinned by tag, so both repos are checked out side by side.
 env:
-  CORE_REF: arr-server
+  CORE_REF: v1.0.0
 
 jobs:
   test:

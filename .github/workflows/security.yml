@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  CORE_REF: arr-server
+  CORE_REF: v1.0.0
 
 jobs:
   audit:
