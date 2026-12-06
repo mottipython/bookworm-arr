@@ -91,7 +91,8 @@ impl Hooks {
         })
     }
 
-    /// A secret left out stays as it was; an empty one is forgotten.
+    /// A secret left out stays as it was; an empty one is forgotten. A secret also goes when its
+    /// server address changes, so a new address can't be used to collect the old token.
     pub fn update(&mut self, new: HookSettings) -> Result<(), String> {
         let keep = |old: &mut String, new: Option<String>| {
             if let Some(n) = new {
@@ -101,6 +102,12 @@ impl Hooks {
         let mut next = self.clone();
         next.jellyfin_url = new.jellyfin_url.trim().into();
         next.plex_url = new.plex_url.trim().into();
+        if next.jellyfin_url != self.jellyfin_url {
+            next.jellyfin_key.clear();
+        }
+        if next.plex_url != self.plex_url {
+            next.plex_token.clear();
+        }
         keep(&mut next.jellyfin_key, new.jellyfin_key);
         keep(&mut next.plex_token, new.plex_token);
         keep(&mut next.webhook, new.webhook);
@@ -251,5 +258,12 @@ mod tests {
         assert!(h.webhook.is_empty() && h.jellyfin_key.is_empty());
         assert!(h.update(form(Some("ftp://x"), None)).is_err());
         assert!(!h.ready(Hook::Webhook), "a refused update changes nothing");
+        h.update(form(None, Some("jf-key-123"))).unwrap();
+        let moved = HookSettings {
+            jellyfin_url: "http://evil.example:8096".into(),
+            ..form(None, None)
+        };
+        h.update(moved).unwrap();
+        assert!(h.jellyfin_key.is_empty(), "a new address must not inherit the old key");
     }
 }
