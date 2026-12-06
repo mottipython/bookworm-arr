@@ -49,6 +49,7 @@ fn app() -> &'static Arc<App> {
             secure_cookies: false,
             downloads: root.join("downloads"),
             audiobooks: books,
+            copies: PathBuf::from("/copies"),
             trusted_proxies: Trusted::parse("").unwrap(),
         };
         Arc::new(App::new(env).unwrap())

@@ -100,6 +100,9 @@ pub struct Settings {
     pub abs_token: String,
     pub abs_library: String,
     pub ntfy: String,
+    /// The second copy folder, inside the copies volume; empty for none.
+    #[serde(default)]
+    pub copy_to: String,
 }
 
 #[derive(Deserialize, Debug)]

@@ -53,6 +53,7 @@ fn app() -> &'static Arc<App> {
             secure_cookies: false,
             downloads: root.join("downloads"),
             audiobooks: books,
+            copies: PathBuf::from("/copies"),
             trusted_proxies: Trusted::parse("").unwrap(),
         };
         Arc::new(App::new(env).unwrap())
@@ -244,4 +245,25 @@ fn hooks_need_login_and_csrf_and_never_show_secrets() {
         browser("POST", "/api/hooks/test", r#"{"hook":"jellyfin"}"#, true).status,
         400
     );
+}
+
+#[test]
+fn second_copy_stays_inside_the_copies_volume() {
+    let s = json(&browser("GET", "/api/settings", "", false));
+    let save = |copy_to: &str| {
+        let body = serde_json::json!({
+            "source": s["source"], "output": s["output"], "mp3": false, "split": false,
+            "template": s["template"], "small_downloads": false, "watch": false, "hours": 6,
+            "abs_url": "", "abs_library": "", "ntfy": "", "copy_to": copy_to,
+        });
+        browser("POST", "/api/settings", &body.to_string(), true).status
+    };
+    assert_eq!(save("/etc"), 400);
+    assert_eq!(save("/copies/../etc"), 400);
+    assert_eq!(save("/copies/sync"), 200);
+    assert_eq!(
+        json(&browser("GET", "/api/settings", "", false))["copy_to"],
+        "/copies/sync"
+    );
+    assert_eq!(save(""), 200);
 }

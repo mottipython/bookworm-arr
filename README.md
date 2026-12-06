@@ -45,6 +45,7 @@ services:
       - ./bookworm/config:/config            # settings, password hash, Audible sign-in
       - ./downloads/audible:/downloads       # the locked .aax/.aaxc downloads
       - ./media/audiobooks:/audiobooks       # freed books; give this to Audiobookshelf too
+      # - ~/Sync/Audiobooks:/copies          # optional: a second copy, such as a Syncthing folder
     ports:
       - 127.0.0.1:8484:8484
     restart: unless-stopped
@@ -73,6 +74,7 @@ A fuller example with Audiobookshelf beside it is in [docker-compose.example.yml
 | `BOOKWORM_CONFIG_DIR`, `AUDIBLE_CONFIG_DIR`, `BOOKWORM_CACHE_DIR` | `/config`, `/config/audible`, `/config/cache` | Where things are kept. |
 | `BOOKWORM_NO_UPDATE_CHECK` | empty | New in 1.1. Set to `1` and the page never asks GitHub for the latest release. |
 | `BOOKWORM_DOWNLOADS`, `BOOKWORM_AUDIOBOOKS` | `/downloads`, `/audiobooks` | The only folders the web page may point at. |
+| `BOOKWORM_COPIES` | `/copies` | Coming in 1.2. Where "Also copy them to" may point: mount a Syncthing, Nextcloud or e-reader folder here and each freed book is copied in too, in the same layout. Two separate mounts can't share hard links, so these are real copies. |
 
 ## Scripts and the API
 

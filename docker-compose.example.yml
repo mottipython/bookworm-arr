@@ -21,6 +21,8 @@ services:
       - ./bookworm/config:/config
       - ./downloads/audible:/downloads
       - ./media/audiobooks:/audiobooks
+      # Optional second copy of each freed book, such as a Syncthing or Nextcloud folder.
+      # - ./sync/audiobooks:/copies
     ports:
       # Only this machine; put a reverse proxy in front for the rest of the network.
       - 127.0.0.1:8484:8484
