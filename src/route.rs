@@ -110,6 +110,14 @@ pub struct Abs {
     pub token: String,
 }
 
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Position {
+    pub book: String,
+    pub file: usize,
+    pub seconds: f64,
+}
+
 #[derive(Debug)]
 pub enum Route {
     Asset(&'static Asset),
@@ -134,6 +142,11 @@ pub enum Route {
     },
     BookmarksCsv,
     Files,
+    Listen,
+    /// A path under the output folder.
+    Audio(String),
+    Positions,
+    SavePosition(Position),
     Setup(Password),
     Login(Password),
     Logout,
@@ -294,6 +307,13 @@ fn validate(route: &Route) -> Result<(), Refusal> {
             short(&a.url, "The address")?;
             short(&a.token, "The token")?;
         }
+        Route::Audio(path) => short(path, "The file name")?,
+        Route::SavePosition(p) => {
+            short(&p.book, "The book")?;
+            if p.book.is_empty() || p.file >= 10_000 || !(0.0..1e7).contains(&p.seconds) {
+                return Err(refuse(400, "That spot doesn't look right"));
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -337,6 +357,10 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("GET", "/api/export.html") => Route::Export { html: true },
         ("GET", "/api/bookmarks.csv") => Route::BookmarksCsv,
         ("GET", "/api/files") => Route::Files,
+        ("GET", "/api/listen") => Route::Listen,
+        ("GET", "/api/audio") => Route::Audio(query_value(&query, "f").unwrap_or_default()),
+        ("GET", "/api/position") => Route::Positions,
+        ("PUT", "/api/position") => Route::SavePosition(body(raw)?),
         ("GET", p) if p.starts_with("/api/cover/") => {
             let id = &p["/api/cover/".len()..];
             asin(id)?;
@@ -390,6 +414,18 @@ mod tests {
         assert_eq!(parse("", "GET", "/api/grab-new", b"").unwrap_err().0, 404);
         assert_eq!(parse("", "DELETE", "/api/grab-new", b"").unwrap_err().0, 405);
         assert!(matches!(parse("", "POST", "/api/grab-new", b""), Ok(Route::GrabNew)));
+        assert_eq!(parse("", "PUT", "/api/grab-new", b"").unwrap_err().0, 405);
+        let spot = br#"{"book":"A/b.m4b","file":0,"seconds":3.5}"#;
+        assert!(matches!(
+            parse("", "PUT", "/api/position", spot),
+            Ok(Route::SavePosition(_))
+        ));
+        assert_eq!(parse("", "POST", "/api/position", spot).unwrap_err().0, 404);
+        assert!(matches!(
+            parse("", "GET", "/api/audio?f=A%2Fb.m4b", b""),
+            Ok(Route::Audio(p)) if p == "A/b.m4b"
+        ));
+        assert!(!parse("", "GET", "/api/audio?f=x", b"").unwrap().public());
     }
 
     #[test]

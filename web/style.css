@@ -148,6 +148,14 @@ label.check { display: flex; gap: 10px; align-items: center; }
 .files label { display: flex; gap: 10px; align-items: center; margin: 0; word-break: break-all; }
 .glue-order { color: var(--orange); }
 
+/* Listen */
+.player audio { width: 100%; margin: 4px 0 12px; }
+.chapters { max-height: 40vh; overflow-y: auto; display: grid; gap: 4px; }
+.chapters button { width: 100%; text-align: left; }
+.chapters button.on { border-color: var(--orange); color: var(--orange); }
+.listen-books { display: grid; gap: 8px; }
+.listen-book { width: 100%; text-align: left; display: grid; gap: 2px; }
+
 /* Log */
 .log { position: sticky; bottom: 0; margin-top: 16px; padding: 10px 14px; border-color: var(--teal); max-height: 30vh; display: flex; flex-direction: column; }
 .log-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }

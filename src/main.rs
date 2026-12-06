@@ -6,7 +6,13 @@ use bookworm_arr::{
     watch,
     web::{Resp, SECURITY_HEADERS},
 };
-use std::{io::Read, net::IpAddr, process::ExitCode, sync::Arc, thread};
+use std::{
+    io::{Cursor, Read},
+    net::IpAddr,
+    process::ExitCode,
+    sync::Arc,
+    thread,
+};
 use tiny_http::{Header, Request, Response, Server};
 
 const WORKERS: usize = 8;
@@ -47,7 +53,8 @@ fn answer(app: &Arc<App>, rq: &mut Request) -> Resp {
         token: header(rq, "Cookie").and_then(|c| route::cookie(&c).map(String::from)),
         api_key: header(rq, "X-Api-Key"),
         csrf: header(rq, auth::CSRF_HEADER),
-        post: method == "POST",
+        writes: method != "GET",
+        range: header(rq, "Range"),
     };
     match route::parse(&app.env.base, &method, &url, &body) {
         Ok(route) => app.handle(route, &who),
@@ -59,7 +66,14 @@ fn serve(app: &Arc<App>, mut rq: Request) {
     let resp = answer(app, &mut rq);
     let api = rq.url().contains("/api/");
     let cache = if api { "no-store" } else { "no-cache" };
-    let mut out = Response::from_data(resp.body).with_status_code(resp.status);
+    let (reader, len): (Box<dyn Read + Send>, u64) = match resp.stream {
+        Some(stream) => stream,
+        None => {
+            let len = resp.body.len() as u64;
+            (Box::new(Cursor::new(resp.body)), len)
+        }
+    };
+    let mut out = Response::new(resp.status.into(), Vec::new(), reader, usize::try_from(len).ok(), None);
     let own: Vec<&str> = resp.headers.iter().map(|(name, _)| *name).collect();
     let headers: Vec<(&str, String)> = [("Content-Type", resp.mime), ("Cache-Control", cache)]
         .into_iter()

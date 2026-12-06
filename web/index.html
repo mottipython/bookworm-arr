@@ -36,6 +36,7 @@
 
   <nav class="tabs">
     <button data-tab="shelf" class="tab on">Shelf</button>
+    <button data-tab="listen" class="tab">Listen</button>
     <button data-tab="accounts" class="tab">Library card</button>
     <button data-tab="glue" class="tab">Glue</button>
     <button data-tab="gear" class="tab">Gear up</button>
@@ -62,6 +63,31 @@
       <img src="art/empty.webp" alt="The bookworm asleep in a hammock">
       <h2 id="empty-title">The bookworm is napping. zzz</h2>
       <p id="empty-hint" class="muted">Poke it with "Show me my books!" to see your shelf.</p>
+    </div>
+  </section>
+
+  <section id="tab-listen" class="panel" hidden>
+    <div class="card teal player">
+      <h2 id="now-title">Pick a freed book to listen to</h2>
+      <p id="now-detail" class="muted"></p>
+      <audio id="audio" controls preload="metadata"></audio>
+      <div class="row">
+        <button id="back" class="ghost" disabled>&laquo; 30 s</button>
+        <button id="play" class="primary" disabled>Play</button>
+        <button id="ahead" class="ghost" disabled>30 s &raquo;</button>
+        <label>Speed <select id="speed"></select></label>
+        <span class="spacer"></span>
+        <button id="prev-file" class="ghost" hidden>Previous chapter</button>
+        <button id="next-file" class="ghost" hidden>Next chapter</button>
+      </div>
+      <ol id="chapters" class="plain chapters"></ol>
+    </div>
+    <div class="card orange">
+      <div class="row">
+        <h2 class="spacer">Freed books</h2>
+        <button id="listen-reload" class="ghost small">Look again</button>
+      </div>
+      <ul id="listen-books" class="plain listen-books"></ul>
     </div>
   </section>
 

@@ -17,6 +17,8 @@ What it does:
   a read-only self-check (sign-in, library, activation bytes, licence request) and shouts at your
   [ntfy](https://ntfy.sh) topic if Amazon moved the goalposts.
 - **Stars, tags, hiding and fixes** for Audible's wonkier details (they go into the file names and tags).
+- **Listen** to freed books in the browser: ±30 s, speed 0.75× to 2×, chapter files of split books, and it
+  remembers where you stopped.
 - **Glue** several freed books into one, without re-encoding.
 - **Take stuff home**: the shelf as a spreadsheet or web page, and every bookmark, clip and note from the Audible app as CSV.
 - Live log and progress, and a **Chicken out** button.

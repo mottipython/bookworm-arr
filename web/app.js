@@ -8,11 +8,11 @@ class Refused extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-/** GET when there's no body, else a POST with the CSRF header. */
-async function api(path, body) {
-  const options = { credentials: "same-origin", headers: {} };
+/** GET when there's no body, else a POST (or `method`) with the CSRF header. */
+async function api(path, body, method = "POST") {
+  const options = { credentials: "same-origin", headers: {}, keepalive: method === "PUT" };
   if (body !== undefined) {
-    options.method = "POST";
+    options.method = method;
     options.headers["X-Bookworm"] = "1";
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
@@ -113,6 +113,7 @@ for (const tab of document.querySelectorAll(".tab")) {
     for (const t of document.querySelectorAll(".tab")) t.classList.toggle("on", t === tab);
     for (const panel of document.querySelectorAll(".panel")) panel.hidden = panel.id !== "tab-" + tab.dataset.tab;
     if (tab.dataset.tab === "glue") loadFiles();
+    if (tab.dataset.tab === "listen") loadListen();
   });
 }
 
@@ -243,6 +244,110 @@ $("edit").addEventListener("close", guarded(async () => {
   await api("marks", { asin: b.asin, stars, hidden: form.hidden.checked, tags: form.tags.value, fix });
   loadBooks();
 }));
+
+// ---- Listen ----
+
+const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
+const audio = $("audio");
+const player = { book: null, file: 0, spots: {}, loading: false };
+
+function clock(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+async function loadListen() {
+  const got = await Promise.all([api("listen"), api("position")]).catch(oops);
+  if (!got) return;
+  const [data, spots] = got;
+  player.spots = spots;
+  $("listen-books").replaceChildren(...data.books.map((b) => {
+    const spot = spots[b.id];
+    const detail = [
+      b.author,
+      b.files.length > 1 ? `${b.files.length} chapters` : "",
+      spot ? "left at " + (b.files.length > 1 ? `chapter ${spot.file + 1}, ` : "") + clock(spot.seconds) : "",
+    ].filter(Boolean).join(" · ");
+    return el("li", {}, el("button", { class: "ghost listen-book", onclick: () => openBook(b) },
+      el("strong", { textContent: b.title }),
+      el("span", { class: "muted small", textContent: detail })));
+  }));
+  if (!data.books.length) $("listen-books").append(el("li", { class: "muted", textContent: "No freed books yet. Bust some out first." }));
+}
+
+function openBook(b) {
+  saveSpot();
+  player.book = b;
+  const spot = player.spots[b.id];
+  const file = spot ? Math.min(spot.file, b.files.length - 1) : 0;
+  playFile(file, spot ? spot.seconds : 0, false);
+  for (const id of ["back", "play", "ahead"]) $(id).disabled = false;
+}
+
+function playFile(index, at = 0, autoplay = true) {
+  player.file = index;
+  player.loading = true;
+  audio.src = "api/audio?f=" + encodeURIComponent(player.book.files[index].path);
+  audio.addEventListener("loadedmetadata", () => {
+    audio.currentTime = Math.min(at, audio.duration || at);
+    player.loading = false;
+    if (autoplay) audio.play().catch(oops);
+  }, { once: true });
+  setSpeed();
+  drawNow();
+}
+
+function drawNow() {
+  const b = player.book;
+  const split = b.files.length > 1;
+  $("now-title").textContent = b.title;
+  $("now-detail").textContent = [b.author, split ? `Chapter ${player.file + 1} of ${b.files.length}` : ""].filter(Boolean).join(" · ");
+  $("prev-file").hidden = $("next-file").hidden = !split;
+  $("prev-file").disabled = player.file === 0;
+  $("next-file").disabled = player.file === b.files.length - 1;
+  $("chapters").replaceChildren(...(split ? b.files : []).map((f, i) => el("li", {},
+    el("button", { class: "ghost small" + (i === player.file ? " on" : ""), textContent: f.name.replace(/\.[^.]+$/, ""), onclick: () => playFile(i) }))));
+}
+
+function saveSpot() {
+  const b = player.book;
+  if (!b || player.loading || !Number.isFinite(audio.currentTime)) return;
+  const spot = { book: b.id, file: player.file, seconds: Math.floor(audio.currentTime * 10) / 10 };
+  player.spots[b.id] = spot;
+  api("position", spot, "PUT").catch(() => {});
+}
+
+function setSpeed() {
+  audio.defaultPlaybackRate = audio.playbackRate = Number($("speed").value);
+}
+
+SPEEDS.forEach((s) => $("speed").append(el("option", { value: s, textContent: s + "×" })));
+$("speed").value = localStorage.getItem("bookworm-speed") || "1";
+$("speed").addEventListener("change", () => {
+  localStorage.setItem("bookworm-speed", $("speed").value);
+  setSpeed();
+});
+
+const nudge = (seconds) => () => {
+  audio.currentTime = Math.min(Math.max(0, audio.currentTime + seconds), audio.duration || 0);
+};
+$("back").addEventListener("click", nudge(-30));
+$("ahead").addEventListener("click", nudge(30));
+$("play").addEventListener("click", () => (audio.paused ? audio.play().catch(oops) : audio.pause()));
+$("prev-file").addEventListener("click", () => playFile(player.file - 1));
+$("next-file").addEventListener("click", () => playFile(player.file + 1));
+$("listen-reload").addEventListener("click", loadListen);
+audio.addEventListener("play", () => { $("play").textContent = "Pause"; });
+audio.addEventListener("pause", () => {
+  $("play").textContent = "Play";
+  saveSpot();
+});
+audio.addEventListener("ended", () => {
+  if (player.file < player.book.files.length - 1) playFile(player.file + 1);
+});
+audio.addEventListener("error", () => { if (player.book) oops(new Error("The player choked on that file.")); });
+setInterval(() => { if (!audio.paused) saveSpot(); }, 15000);
+window.addEventListener("pagehide", saveSpot);
 
 // ---- Accounts and sign-in ----
 

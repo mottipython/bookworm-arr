@@ -18,4 +18,4 @@
 
 - Core as a git dependency (see CONTEXT.md).
 - Server-sent events instead of polling, if polling ever feels slow.
-- Player in the browser.
+- [x] Player in the browser (Listen tab).
