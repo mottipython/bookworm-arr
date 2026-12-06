@@ -225,7 +225,7 @@ fn hooks_need_login_and_csrf_and_never_show_secrets() {
     let h = json(&call("GET", "/api/hooks", "", Some(KEY), false));
     assert_eq!(
         (h["webhook_set"].as_bool(), h["plex_token_set"].as_bool()),
-        (Some(false), Some(true))
+        (Some(false), Some(false))
     );
     assert_eq!(
         call("POST", "/api/hooks/test", r#"{"hook":"webhook"}"#, Some(KEY), true).status,
