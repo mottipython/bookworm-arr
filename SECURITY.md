@@ -27,12 +27,13 @@ Only the latest release receives fixes.
   the listed addresses can reach the port.
 - **API key.** 256 random bits, made on first run, shown only to a logged-in browser (never to the key itself), and
   replaceable from **Gear up**. Compared by digest.
-- **CSRF.** Everything that changes state is a `POST` that needs a session or the API key **and** the
-  `X-Bookworm: 1` header, which a cross-site form or image cannot send. `GET`s only read.
+- **CSRF.** Everything that changes state is a `POST` (or the player's `PUT /api/position`) that needs a session or
+  the API key **and** the `X-Bookworm: 1` header, which a cross-site form or image cannot send. `GET`s only read.
 - **Headers.** A strict Content-Security-Policy (`script-src 'self'`, no inline script or style, `frame-ancestors 'none'`),
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`. API answers are `no-store`.
 - **Input.** Request bodies are capped at 64 KiB. JSON payloads reject unknown fields; ASINs are checked; folders must
-  sit inside `/downloads` or `/audiobooks` (no `..`, no symlink leading out); glue paths are relative to `/audiobooks`.
+  sit inside `/downloads` or `/audiobooks` (no `..`, no symlink leading out); glue paths are relative to `/audiobooks`. The player streams only `.m4b`, `.m4a` and `.mp3` files whose
+  canonical path (symlinks resolved) stays inside the output folder; absolute paths and `..` are refused.
   Every page string is put in with `textContent`, never as HTML.
 - **Secrets.** The Audible sign-in (with the device's RSA key) is a plain mode-`0600` file in `/config/audible`: there
   is no keyring in a container, so the `/config` volume is the secret. Back it up like a password. The landing

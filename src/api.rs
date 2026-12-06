@@ -4,6 +4,7 @@ use crate::{
     auth::{self, Hash, Limiter, Sessions},
     config::{self, Env, ServerFile},
     jobs::{Jobs, tidy},
+    listen::{self, Span, Spots},
     route::{self, Route},
     watch::Wake,
     web::Resp,
@@ -15,6 +16,7 @@ use bookworm_breakout::{
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::{Read, Seek, SeekFrom},
     net::IpAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, mpsc::Sender},
@@ -29,7 +31,9 @@ pub struct Caller {
     pub api_key: Option<String>,
     /// The value of the CSRF header.
     pub csrf: Option<String>,
-    pub post: bool,
+    /// Anything but a GET, so it needs the CSRF header.
+    pub writes: bool,
+    pub range: Option<String>,
 }
 
 #[derive(PartialEq)]
@@ -51,6 +55,7 @@ pub struct App {
     /// The last self-check, for the status bar.
     pub check: Mutex<Value>,
     pub wake: Mutex<Option<Sender<Wake>>>,
+    spots: Spots,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -103,6 +108,7 @@ impl App {
             bookmarks: Mutex::default(),
             check: Mutex::new(Value::Null),
             wake: Mutex::default(),
+            spots: Spots::default(),
         })
     }
 
@@ -143,7 +149,7 @@ impl App {
         if !route.public() && access == Access::Nobody {
             return Resp::error(401, "Who goes there? Log in first.");
         }
-        if who.post && !auth::csrf_ok(who.csrf.as_deref()) {
+        if who.writes && !auth::csrf_ok(who.csrf.as_deref()) {
             return Resp::error(403, format!("Missing the {} header.", auth::CSRF_HEADER));
         }
         let session_only = matches!(route, Route::ApiKey | Route::NewApiKey | Route::ChangePassword(_));
@@ -207,6 +213,13 @@ impl App {
             }
             Route::Cover(asin) => self.cover(&asin),
             Route::Files => self.files(),
+            Route::Listen => Resp::ok(json!({"books": listen::library(&self.output())})),
+            Route::Audio(path) => self.audio(&path, who.range.as_deref()),
+            Route::Positions => Resp::ok(self.spots.all()),
+            Route::SavePosition(p) => match self.spots.save(&p.book, p.file, p.seconds) {
+                Ok(()) => Resp::ok(json!({"ok": true})),
+                Err(e) => Resp::error(500, format!("Couldn't save the spot: {e}")),
+            },
         }
     }
 
@@ -619,6 +632,36 @@ impl App {
             _ => return Resp::error(404, "No cover."),
         };
         Resp::bytes(mime, bytes.unwrap_or_default()).with("Cache-Control", "private, max-age=86400".into())
+    }
+
+    fn output(&self) -> PathBuf {
+        PathBuf::from(self.env.settings().output)
+    }
+
+    /// One file of a freed book, or the part of it the player asked for.
+    fn audio(&self, path: &str, range: Option<&str>) -> Resp {
+        let opened = listen::audio_file(&self.output(), path)
+            .ok()
+            .and_then(|p| Some((listen::mime(&p)?, fs::File::open(&p).ok()?)));
+        let Some((mime, mut file)) = opened else {
+            return Resp::error(404, "Nothing to play there.");
+        };
+        let len = file.metadata().map_or(0, |m| m.len());
+        let resp = match listen::range(range, len) {
+            Span::Whole => Resp::stream(200, mime, Box::new(file), len),
+            Span::Part(start, end) => {
+                if file.seek(SeekFrom::Start(start)).is_err() {
+                    return Resp::error(500, "Couldn't read the file.");
+                }
+                let part = end - start + 1;
+                Resp::stream(206, mime, Box::new(file.take(part)), part)
+                    .with("Content-Range", format!("bytes {start}-{end}/{len}"))
+            }
+            Span::Unsatisfiable => {
+                Resp::error(416, "That part of the file doesn't exist.").with("Content-Range", format!("bytes */{len}"))
+            }
+        };
+        resp.with("Accept-Ranges", "bytes".into())
     }
 
     /// Freed books under the audiobooks folder, for the glue picker.

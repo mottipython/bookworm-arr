@@ -1,5 +1,6 @@
 //! The page, its script, style, font and art, all inside the binary, plus the response type.
 use serde_json::Value;
+use std::io::Read;
 
 #[derive(Debug)]
 pub struct Asset {
@@ -40,6 +41,8 @@ pub struct Resp {
     pub mime: &'static str,
     pub body: Vec<u8>,
     pub headers: Vec<(&'static str, String)>,
+    /// Sent instead of `body`, read as it goes out: a reader and its length.
+    pub stream: Option<(Box<dyn Read + Send>, u64)>,
 }
 
 impl Resp {
@@ -49,6 +52,7 @@ impl Resp {
             mime: "application/json",
             body: value.to_string().into_bytes(),
             headers: Vec::new(),
+            stream: None,
         }
     }
 
@@ -66,6 +70,15 @@ impl Resp {
             mime,
             body,
             headers: Vec::new(),
+            stream: None,
+        }
+    }
+
+    pub fn stream(status: u16, mime: &'static str, reader: Box<dyn Read + Send>, len: u64) -> Self {
+        Self {
+            status,
+            stream: Some((reader, len)),
+            ..Self::bytes(mime, Vec::new())
         }
     }
 

@@ -25,6 +25,11 @@ check "bad ASIN" "$(code -b $J -X POST -H 'X-Bookworm: 1' -d '{"asins":["../etc/
 check "unknown field" "$(code -b $J -X POST -H 'X-Bookworm: 1' -d '{"asins":["B00IIS32NI"],"x":1}' $B/api/grab)" 400
 check "settings outside volume" "$(code -b $J -X POST -H 'X-Bookworm: 1' -d '{"source":"/etc","output":"/etc","mp3":false,"split":false,"template":"","small_downloads":false,"watch":false,"hours":6,"abs_url":"","abs_library":"","ntfy":""}' $B/api/settings)" 400
 check "glue path escape" "$(code -b $J -X POST -H 'X-Bookworm: 1' -d '{"files":["../a.m4b","b.m4b"],"name":"c.m4b"}' $B/api/glue)" 400
+check "listen refused without login" "$(code $B/api/listen)" 401
+check "listen with session" "$(code -b $J $B/api/listen)" 200
+check "audio path escape" "$(code -b $J "$B/api/audio?f=..%2F..%2Fetc%2Fpasswd")" 404
+check "PUT position without CSRF header" "$(code -b $J -X PUT -d '{"book":"a.m4b","file":0,"seconds":1}' $B/api/position)" 403
+check "PUT position" "$(code -b $J -X PUT -H 'X-Bookworm: 1' -d '{"book":"a.m4b","file":0,"seconds":1}' $B/api/position)" 200
 check "oversized body" "$(head -c 70000 /dev/zero | tr '\0' a | code -b $J -X POST -H 'X-Bookworm: 1' --data-binary @- $B/api/login)" 413
 check "apikey readable by session" "$(code -b $J $B/api/apikey)" 200
 KEY=$(curl -s -b $J $B/api/apikey | sed 's/.*"key":"\([0-9a-f]*\)".*/\1/')
