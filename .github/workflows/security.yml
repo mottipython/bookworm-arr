@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  CORE_REF: v1.1.0
+  CORE_REF: v1.1.1
 
 jobs:
   audit:
