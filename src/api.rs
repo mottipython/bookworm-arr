@@ -320,10 +320,13 @@ impl App {
             return Resp::error(400, format!("At least {} characters, please.", auth::MIN_PASSWORD));
         }
         let mut file = lock(&self.file);
-        file.password = Some(Hash::new(new, auth::ITERATIONS));
-        if let Err(e) = file.save() {
+        // Changed on a copy, so a failed save leaves the old password in force.
+        let mut changed = file.clone();
+        changed.password = Some(Hash::new(new, auth::ITERATIONS));
+        if let Err(e) = changed.save() {
             return Resp::error(500, e);
         }
+        *file = changed;
         drop(file);
         self.sessions.end_all();
         self.logged_in()
@@ -371,11 +374,7 @@ impl App {
     }
 
     fn options(s: &shelf::settings::Settings) -> Options {
-        Options {
-            mp3: s.mp3,
-            split: s.split,
-            template: s.template.clone(),
-        }
+        s.options()
     }
 
     /// One watcher round, also behind "Grab the new stuff": list, pick what's new, grab and free it.
