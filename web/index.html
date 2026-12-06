@@ -58,6 +58,7 @@
       <button id="grab-new" class="teal-button">Grab the new stuff</button>
     </div>
     <p id="count" class="muted"></p>
+    <p id="storage" class="muted small" hidden><span id="storage-text"></span> <button id="storage-clean" class="small ghost" hidden></button></p>
     <div id="books" class="books"></div>
     <div id="empty" class="empty" hidden>
       <img src="art/empty.webp" alt="The bookworm asleep in a hammock">
@@ -150,6 +151,8 @@
       <label class="check"><input name="mp3" type="checkbox"> MP3 instead of M4B (re-encodes, slower)</label>
       <label class="check"><input name="split" type="checkbox"> One file per chapter</label>
       <label class="check"><input name="small_downloads" type="checkbox"> Pocket size downloads (32 kbps instead of 128)</label>
+      <label class="check"><input name="delete_locked" type="checkbox"> Delete the locked download once its book is freed</label>
+      <p class="muted small">For good: there's no trash in here. "Bust out again" then needs a fresh download.</p>
       <h2>The watcher</h2>
       <label class="check"><input name="watch" type="checkbox"> Check for new books on its own</label>
       <label>Every <input name="hours" type="number" min="1" max="168" class="narrow"> hours</label>
