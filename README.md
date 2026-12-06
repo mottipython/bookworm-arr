@@ -9,9 +9,7 @@ Docker next to Sonarr, Radarr, Audiobookshelf and the rest of the gang. It downl
 using **your own** Audible sign-in, frees them as M4B (or MP3) with covers, chapters and series details, and nudges
 Audiobookshelf to come and look. It works from a phone, too.
 
-> **New in the next release.** Listen, Audible position sync, the homelab hooks and the library card care below
-> are on `main` but not in a published image yet. The image tagged `latest` is still 1.0.1. To try them now,
-> build from source (see "Building it yourself").
+> **New in 1.1:** Listen, Audible position sync, the homelab hooks and the library card care below.
 
 What it does:
 
@@ -21,14 +19,14 @@ What it does:
   a read-only self-check (sign-in, library, activation bytes, licence request) and shouts at your
   [ntfy](https://ntfy.sh) topic if Amazon moved the goalposts.
 - **Stars, tags, hiding and fixes** for Audible's wonkier details (they go into the file names and tags).
-- **Listen** (new, next release) to freed books in the browser: ±30 s, speed 0.75× to 2×, chapter files of split books, and it
+- **Listen** (new in 1.1) to freed books in the browser: ±30 s, speed 0.75× to 2×, chapter files of split books, and it
   remembers where you stopped. One-file books keep in step with Audible: it offers to jump to Audible's spot when
   that's further on, and tells Audible where you got to.
 - **Glue** several freed books into one, without re-encoding.
 - **Take stuff home**: the shelf as a spreadsheet or web page, and every bookmark, clip and note from the Audible app as CSV.
-- **Tell the homelab** (new, next release): after a round frees books it can ask Jellyfin and Plex to look again and post to a webhook
+- **Tell the homelab** (new in 1.1): after a round frees books it can ask Jellyfin and Plex to look again and post to a webhook
   (a Discord webhook gets a chat message). Each has a **Test** button.
-- **Library card care** (new, next release): sign out the main account (the old sign-in is kept as a backup folder), remove
+- **Library card care** (new in 1.1): sign out the main account (the old sign-in is kept as a backup folder), remove
   audible-cli's leftover unlocked copy, and see when a newer bookworm-arr is out.
 - Live log and progress, and a **Chicken out** button.
 
@@ -73,7 +71,7 @@ A fuller example with Audiobookshelf beside it is in [docker-compose.example.yml
 | `PUID`, `PGID` | `1000` | The user the bookworm runs as. It owns `/config`; make sure it can write `/downloads` and `/audiobooks`. |
 | `TZ` | `Etc/UTC` | Time zone for the log and the watcher. |
 | `BOOKWORM_CONFIG_DIR`, `AUDIBLE_CONFIG_DIR`, `BOOKWORM_CACHE_DIR` | `/config`, `/config/audible`, `/config/cache` | Where things are kept. |
-| `BOOKWORM_NO_UPDATE_CHECK` | empty | New in the next release. Set to `1` and the page never asks GitHub for the latest release. |
+| `BOOKWORM_NO_UPDATE_CHECK` | empty | New in 1.1. Set to `1` and the page never asks GitHub for the latest release. |
 | `BOOKWORM_DOWNLOADS`, `BOOKWORM_AUDIOBOOKS` | `/downloads`, `/audiobooks` | The only folders the web page may point at. |
 
 ## Scripts and the API
