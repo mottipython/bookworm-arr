@@ -15,6 +15,7 @@ services:
       # - BOOKWORM_BASE_URL=/bookworm
       # The proxy's address or network, so the login lockout is per visitor:
       # - BOOKWORM_TRUSTED_PROXIES=172.18.0.0/16
+      # Next release: stop the page asking GitHub for the latest version.
       # - BOOKWORM_NO_UPDATE_CHECK=1
     volumes:
       - ./bookworm/config:/config
