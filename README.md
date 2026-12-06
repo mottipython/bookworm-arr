@@ -91,7 +91,7 @@ curl -H "X-Api-Key: $KEY" "http://localhost:8484/api/status?since=0"
 ## Building it yourself
 
 ```sh
-git clone https://github.com/mottipython/bookworm-breakout bookworm-breakout-core && git -C bookworm-breakout-core checkout v1.0.1
+git clone https://github.com/mottipython/bookworm-breakout bookworm-breakout-core && git -C bookworm-breakout-core checkout v1.1.0
 git clone https://github.com/mottipython/bookworm-arr
 cd bookworm-arr && cargo build --release
 docker build -t bookworm-arr .
