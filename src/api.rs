@@ -576,8 +576,8 @@ impl App {
             "template": s.template, "small_downloads": s.small_downloads,
             "watch": s.tray, "hours": s.tray_hours,
             "abs_url": s.abs_url, "abs_library": s.abs_library, "abs_token_set": !s.abs_token.is_empty(),
-            "ntfy": lock(&self.file).ntfy,
-            "downloads": self.env.downloads, "audiobooks": self.env.audiobooks,
+            "ntfy": lock(&self.file).ntfy, "copy_to": s.copy_to,
+            "downloads": self.env.downloads, "audiobooks": self.env.audiobooks, "copies": self.env.copies,
             "has_bookmarks": lock(&self.bookmarks).is_some(),
         }))
     }
@@ -590,12 +590,20 @@ impl App {
             (Ok(a), Ok(b)) => (a, b),
             (Err(e), _) | (_, Err(e)) => return Resp::error(400, e),
         };
+        let copy_to = match new.copy_to.trim() {
+            "" => String::new(),
+            folder => match config::confine(&self.env.copies, folder) {
+                Ok(path) => path.display().to_string(),
+                Err(e) => return Resp::error(400, e),
+            },
+        };
         if !web_address(&new.abs_url) || !web_address(&new.ntfy) {
             return Resp::error(400, "Addresses should start with http:// or https://");
         }
         let mut s = self.env.settings();
         s.source = source.display().to_string();
         s.output = output.display().to_string();
+        s.copy_to = copy_to;
         (s.mp3, s.split, s.small_downloads) = (new.mp3, new.split, new.small_downloads);
         s.template = if new.template.trim().is_empty() {
             bookworm_breakout::DEFAULT_TEMPLATE.into()

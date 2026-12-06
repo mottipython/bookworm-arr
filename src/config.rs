@@ -16,6 +16,8 @@ pub struct Env {
     pub secure_cookies: bool,
     pub downloads: PathBuf,
     pub audiobooks: PathBuf,
+    /// Where the optional second copy of each book may go, such as a mounted Syncthing folder.
+    pub copies: PathBuf,
     pub trusted_proxies: Trusted,
 }
 
@@ -34,6 +36,7 @@ impl Env {
             secure_cookies: var("BOOKWORM_SECURE_COOKIES", "0") == "1",
             downloads: PathBuf::from(var("BOOKWORM_DOWNLOADS", "/downloads")),
             audiobooks: PathBuf::from(var("BOOKWORM_AUDIOBOOKS", "/audiobooks")),
+            copies: PathBuf::from(var("BOOKWORM_COPIES", "/copies")),
             trusted_proxies: Trusted::parse(&var("BOOKWORM_TRUSTED_PROXIES", ""))?,
         })
     }
@@ -46,6 +49,9 @@ impl Env {
         }
         if confine(&self.audiobooks, &s.output).is_err() {
             s.output = self.audiobooks.display().to_string();
+        }
+        if !s.copy_to.trim().is_empty() && confine(&self.copies, &s.copy_to).is_err() {
+            s.copy_to.clear();
         }
         s
     }

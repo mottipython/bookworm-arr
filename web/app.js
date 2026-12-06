@@ -487,7 +487,7 @@ $("glue-go").addEventListener("click", guarded(async () => {
 
 // ---- Gear up ----
 
-const SETTINGS_TEXT = ["source", "output", "template", "abs_url", "ntfy"];
+const SETTINGS_TEXT = ["source", "output", "copy_to", "template", "abs_url", "ntfy"];
 const SETTINGS_BOOL = ["mp3", "split", "small_downloads", "watch"];
 
 async function loadSettings() {
@@ -497,6 +497,7 @@ async function loadSettings() {
   SETTINGS_TEXT.forEach((k) => { form[k].value = s[k]; });
   SETTINGS_BOOL.forEach((k) => { form[k].checked = s[k]; });
   form.hours.value = s.hours;
+  form.copy_to.placeholder = `empty for none, or a folder inside ${s.copies}`;
   form.abs_token.placeholder = s.abs_token_set ? "saved; leave empty to keep it" : "from Audiobookshelf's settings, Users, your user";
   const select = form.abs_library;
   if (![...select.options].some((o) => o.value === s.abs_library)) {
