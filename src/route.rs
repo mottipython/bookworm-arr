@@ -103,6 +103,9 @@ pub struct Settings {
     /// The second copy folder, inside the copies volume; empty for none.
     #[serde(default)]
     pub copy_to: String,
+    /// Delete the locked download once its book is freed.
+    #[serde(default)]
+    pub delete_locked: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -180,6 +183,10 @@ pub enum Route {
     },
     BookmarksCsv,
     Files,
+    /// Space the locked downloads and leftover `.part` files take.
+    Storage,
+    /// Deletes the locked downloads of freed books and the leftover `.part` files.
+    CleanStorage,
     Listen,
     /// A path under the output folder.
     Audio(String),
@@ -426,6 +433,7 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("GET", "/api/export.html") => Route::Export { html: true },
         ("GET", "/api/bookmarks.csv") => Route::BookmarksCsv,
         ("GET", "/api/files") => Route::Files,
+        ("GET", "/api/storage") => Route::Storage,
         ("GET", "/api/listen") => Route::Listen,
         ("GET", "/api/audio") => Route::Audio(query_value(&query, "f").unwrap_or_default()),
         ("GET", "/api/position") => Route::Positions,
@@ -458,6 +466,7 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("POST", "/api/abs/libraries") => Route::AbsLibraries(body(raw)?),
         ("POST", "/api/cancel") => Route::Cancel,
         ("POST", "/api/check") => Route::CheckNow,
+        ("POST", "/api/storage/clean") => Route::CleanStorage,
         ("POST", "/api/hooks") => Route::SaveHooks(body(raw)?),
         ("POST", "/api/hooks/test") => Route::TestHook(body(raw)?),
         ("POST", _) => return Err(not_found()),

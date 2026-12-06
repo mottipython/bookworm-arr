@@ -185,6 +185,7 @@ impl App {
                 | Route::DropPlainCopy
                 | Route::SaveHooks(_)
                 | Route::TestHook(_)
+                | Route::CleanStorage
         );
         if session_only && access != Access::Session {
             return Resp::error(403, "Only a logged-in browser can do that, not the API key.");
@@ -252,6 +253,8 @@ impl App {
             Route::TestHook(t) => self.test_hook(t.hook),
             Route::Cover(asin) => self.cover(&asin),
             Route::Files => self.files(),
+            Route::Storage => self.storage(),
+            Route::CleanStorage => self.start("Clearing out the cage", |app| app.clean_storage()),
             Route::Listen => Resp::ok(json!({"books": listen::library(&self.output())})),
             Route::Audio(path) => self.audio(&path, who.range.as_deref()),
             Route::Positions => Resp::ok(self.spots.all()),
@@ -373,8 +376,42 @@ impl App {
         }
     }
 
+    /// A server has no trash to empty, so a locked download that goes is deleted for good.
     fn options(s: &shelf::settings::Settings) -> Options {
-        s.options()
+        Options {
+            delete_locked: true,
+            ..s.options()
+        }
+    }
+
+    fn storage(&self) -> Resp {
+        let s = self.env.settings();
+        let st = shelf::source_storage(Path::new(&s.source), Path::new(&s.output));
+        Resp::ok(json!({
+            "locked_files": st.locked_files, "locked_bytes": st.locked_bytes,
+            "freed_files": st.freed_locked_files, "freed_bytes": st.freed_locked_bytes,
+            "part_files": st.part_files, "part_bytes": st.part_bytes,
+        }))
+    }
+
+    fn clean_storage(&self) {
+        let s = self.env.settings();
+        let st = shelf::source_storage(Path::new(&s.source), Path::new(&s.output));
+        if st.cleanable_files() == 0 {
+            self.jobs
+                .say("Nothing to clear out: no freed book still has its locked download.");
+            return;
+        }
+        let (gone, errors) = shelf::delete_locked_storage(&st);
+        self.jobs.say(format!(
+            "Deleted {} file(s), {} back.",
+            gone.len(),
+            shelf::format_bytes(st.cleanable_bytes())
+        ));
+        for e in errors {
+            self.jobs.say(format!("Couldn't delete {e}"));
+        }
+        self.reflag();
     }
 
     /// One watcher round, also behind "Grab the new stuff": list, pick what's new, grab and free it.
@@ -576,7 +613,7 @@ impl App {
             "template": s.template, "small_downloads": s.small_downloads,
             "watch": s.tray, "hours": s.tray_hours,
             "abs_url": s.abs_url, "abs_library": s.abs_library, "abs_token_set": !s.abs_token.is_empty(),
-            "ntfy": lock(&self.file).ntfy, "copy_to": s.copy_to,
+            "ntfy": lock(&self.file).ntfy, "copy_to": s.copy_to, "delete_locked": s.trash_locked,
             "downloads": self.env.downloads, "audiobooks": self.env.audiobooks, "copies": self.env.copies,
             "has_bookmarks": lock(&self.bookmarks).is_some(),
         }))
@@ -604,6 +641,7 @@ impl App {
         s.source = source.display().to_string();
         s.output = output.display().to_string();
         s.copy_to = copy_to;
+        s.trash_locked = new.delete_locked;
         (s.mp3, s.split, s.small_downloads) = (new.mp3, new.split, new.small_downloads);
         s.template = if new.template.trim().is_empty() {
             bookworm_breakout::DEFAULT_TEMPLATE.into()
@@ -674,6 +712,12 @@ impl App {
 
     fn mark(&self, m: route::Mark) -> Resp {
         let f = m.fix;
+        // The page doesn't edit chapter names; keep any that are saved.
+        let chapters = lock(&self.books)
+            .iter()
+            .find(|b| b.asin == m.asin)
+            .map(|b| b.mark.fix.chapters.clone())
+            .unwrap_or_default();
         let mark = marks::Mark {
             stars: m.stars,
             hidden: m.hidden,
@@ -685,6 +729,7 @@ impl App {
                 series: f.series,
                 sequence: f.sequence,
                 year: f.year,
+                chapters,
             },
         };
         if let Err(e) = marks::save(&m.asin, &mark) {

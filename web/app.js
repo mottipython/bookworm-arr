@@ -144,7 +144,45 @@ async function loadBooks() {
   fillSelect($("sort"), data.sorts);
   state.books = data.books;
   drawBooks(data);
+  loadStorage();
 }
+
+function size(bytes) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
+  return `${bytes.toFixed(i > 1 ? 1 : 0)} ${units[i]}`;
+}
+
+// How much the locked downloads take, and a two-click button to delete the freed ones.
+async function loadStorage() {
+  const s = await api("storage").catch(() => null);
+  const box = $("storage");
+  if (!s || (!s.locked_files && !s.part_files)) { box.hidden = true; return; }
+  const parts = [];
+  if (s.locked_files) parts.push(`Locked downloads: ${size(s.locked_bytes)} in ${s.locked_files} file(s), ${size(s.freed_bytes)} of it for books already freed.`);
+  if (s.part_files) parts.push(`Leftover .part files: ${size(s.part_bytes)}.`);
+  $("storage-text").textContent = parts.join(" ");
+  const clean = $("storage-clean");
+  clean.hidden = s.freed_files + s.part_files === 0;
+  clean.dataset.armed = "";
+  clean.classList.remove("danger");
+  clean.textContent = `Delete those (${size(s.freed_bytes + s.part_bytes)})`;
+  box.hidden = false;
+}
+
+$("storage-clean").addEventListener("click", guarded(async () => {
+  const button = $("storage-clean");
+  if (!button.dataset.armed) {
+    button.dataset.armed = "1";
+    button.classList.add("danger");
+    button.textContent = "Gone for good, and Bust out again then needs a fresh download. Click again to delete";
+    return;
+  }
+  await api("storage/clean", {});
+  say("Clearing out the cage...");
+  poll();
+}));
 
 function drawBooks(data) {
   const list = $("books");
@@ -488,7 +526,7 @@ $("glue-go").addEventListener("click", guarded(async () => {
 // ---- Gear up ----
 
 const SETTINGS_TEXT = ["source", "output", "copy_to", "template", "abs_url", "ntfy"];
-const SETTINGS_BOOL = ["mp3", "split", "small_downloads", "watch"];
+const SETTINGS_BOOL = ["mp3", "split", "small_downloads", "delete_locked", "watch"];
 
 async function loadSettings() {
   const s = await api("settings").catch(oops);

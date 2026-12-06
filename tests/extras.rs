@@ -267,3 +267,41 @@ fn second_copy_stays_inside_the_copies_volume() {
     );
     assert_eq!(save(""), 200);
 }
+
+#[test]
+fn storage_cleanup_deletes_only_freed_downloads_and_needs_a_browser() {
+    app();
+    let downloads = temp().join("downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    let freed = downloads.join(format!("{ASIN}_Book-AAX_44_128.aaxc"));
+    let voucher = freed.with_extension("voucher");
+    let locked = downloads.join("B000000002_Other-AAX_44_128.aax");
+    let part = downloads.join("B000000003_Half.part");
+    for f in [&freed, &voucher, &locked, &part] {
+        fs::write(f, b"bytes").unwrap();
+    }
+    let s = json(&call("GET", "/api/storage", "", Some(KEY), false));
+    assert_eq!(
+        (
+            s["locked_files"].as_u64(),
+            s["freed_files"].as_u64(),
+            s["part_files"].as_u64()
+        ),
+        (Some(2), Some(1), Some(1))
+    );
+
+    assert_eq!(call("POST", "/api/storage/clean", "{}", Some(KEY), true).status, 403);
+    assert_eq!(browser("POST", "/api/storage/clean", "{}", true).status, 200);
+    for _ in 0..50 {
+        if !freed.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(
+        !freed.exists() && !voucher.exists() && !part.exists(),
+        "freed download, voucher and .part deleted"
+    );
+    assert!(locked.exists(), "a book not freed yet keeps its download");
+}

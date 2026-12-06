@@ -9,6 +9,8 @@ Docker next to Sonarr, Radarr, Audiobookshelf and the rest of the gang. It downl
 using **your own** Audible sign-in, frees them as M4B (or MP3) with covers, chapters and series details, and nudges
 Audiobookshelf to come and look. It works from a phone, too.
 
+> **New in 1.3:** the shelf shows how much space the locked downloads take, with a two-click button that deletes the ones whose books are already freed, and Gear up can delete each locked download as soon as its book is freed. Deleted is deleted: a container has no trash, and **Bust out again** then needs a fresh download.
+>
 > **New in 1.2:** "Also copy them to" puts each freed book in a second folder too, such as a mounted Syncthing or Nextcloud folder (see `BOOKWORM_COPIES` below).
 >
 > **New in 1.1:** Listen, Audible position sync, the homelab hooks and the library card care below.
