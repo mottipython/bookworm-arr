@@ -9,6 +9,8 @@ Docker next to Sonarr, Radarr, Audiobookshelf and the rest of the gang. It downl
 using **your own** Audible sign-in, frees them as M4B (or MP3) with covers, chapters and series details, and nudges
 Audiobookshelf to come and look. It works from a phone, too.
 
+> **New in 1.2:** "Also copy them to" puts each freed book in a second folder too, such as a mounted Syncthing or Nextcloud folder (see `BOOKWORM_COPIES` below).
+>
 > **New in 1.1:** Listen, Audible position sync, the homelab hooks and the library card care below.
 
 What it does:
@@ -74,7 +76,7 @@ A fuller example with Audiobookshelf beside it is in [docker-compose.example.yml
 | `BOOKWORM_CONFIG_DIR`, `AUDIBLE_CONFIG_DIR`, `BOOKWORM_CACHE_DIR` | `/config`, `/config/audible`, `/config/cache` | Where things are kept. |
 | `BOOKWORM_NO_UPDATE_CHECK` | empty | New in 1.1. Set to `1` and the page never asks GitHub for the latest release. |
 | `BOOKWORM_DOWNLOADS`, `BOOKWORM_AUDIOBOOKS` | `/downloads`, `/audiobooks` | The only folders the web page may point at. |
-| `BOOKWORM_COPIES` | `/copies` | Coming in 1.2. Where "Also copy them to" may point: mount a Syncthing, Nextcloud or e-reader folder here and each freed book is copied in too, in the same layout. Two separate mounts can't share hard links, so these are real copies. |
+| `BOOKWORM_COPIES` | `/copies` | New in 1.2. Where "Also copy them to" may point: mount a Syncthing, Nextcloud or e-reader folder here and each freed book is copied in too, in the same layout. Two separate mounts can't share hard links, so these are real copies. |
 
 ## Scripts and the API
 
@@ -91,7 +93,7 @@ curl -H "X-Api-Key: $KEY" "http://localhost:8484/api/status?since=0"
 ## Building it yourself
 
 ```sh
-git clone https://github.com/mottipython/bookworm-breakout bookworm-breakout-core && git -C bookworm-breakout-core checkout v1.1.1
+git clone https://github.com/mottipython/bookworm-breakout bookworm-breakout-core && git -C bookworm-breakout-core checkout v1.2.0
 git clone https://github.com/mottipython/bookworm-arr
 cd bookworm-arr && cargo build --release
 docker build -t bookworm-arr .
