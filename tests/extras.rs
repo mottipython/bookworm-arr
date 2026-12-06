@@ -178,3 +178,61 @@ fn version_without_asking_github() {
     assert_eq!(v["checks"], false);
     assert_eq!(v["latest"], Value::Null);
 }
+
+#[test]
+fn hooks_need_login_and_csrf_and_never_show_secrets() {
+    let save = r#"{"jellyfin_url":"http://jellyfin:8096","jellyfin_key":"jf-secret-key","plex_url":"http://plex:32400","plex_token":"plex-secret-token","webhook":"https://discord.com/api/webhooks/1/hook-secret"}"#;
+    assert_eq!(call("GET", "/api/hooks", "", None, false).status, 401);
+    assert_eq!(call("POST", "/api/hooks", save, None, true).status, 401);
+    assert_eq!(call("POST", "/api/hooks", save, Some(KEY), false).status, 403);
+    assert_eq!(
+        call("POST", "/api/hooks/test", r#"{"hook":"plex"}"#, None, true).status,
+        401
+    );
+    assert_eq!(
+        call("POST", "/api/hooks/test", r#"{"hook":"plex"}"#, Some(KEY), false).status,
+        403
+    );
+    let bad = r#"{"jellyfin_url":"file:///etc/passwd","plex_url":""}"#;
+    assert_eq!(call("POST", "/api/hooks", bad, Some(KEY), true).status, 400);
+
+    let saved = call("POST", "/api/hooks", save, Some(KEY), true);
+    assert_eq!(saved.status, 200);
+    let shown = call("GET", "/api/hooks", "", Some(KEY), false);
+    for body in [&saved.body, &shown.body] {
+        let text = String::from_utf8_lossy(body);
+        for secret in ["jf-secret-key", "plex-secret-token", "hook-secret"] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+    }
+    let h = json(&shown);
+    assert_eq!(
+        (h["jellyfin_key_set"].as_bool(), h["webhook_discord"].as_bool()),
+        (Some(true), Some(true))
+    );
+    assert_eq!(h["plex_url"], "http://plex:32400");
+
+    let file = temp().join("config/server.json");
+    assert!(fs::read_to_string(&file).unwrap().contains("plex-secret-token"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    let forget = r#"{"jellyfin_url":"","plex_url":"","webhook":""}"#;
+    assert_eq!(call("POST", "/api/hooks", forget, Some(KEY), true).status, 200);
+    let h = json(&call("GET", "/api/hooks", "", Some(KEY), false));
+    assert_eq!(
+        (h["webhook_set"].as_bool(), h["plex_token_set"].as_bool()),
+        (Some(false), Some(true))
+    );
+    assert_eq!(
+        call("POST", "/api/hooks/test", r#"{"hook":"webhook"}"#, Some(KEY), true).status,
+        400
+    );
+    assert_eq!(
+        call("POST", "/api/hooks/test", r#"{"hook":"jellyfin"}"#, Some(KEY), true).status,
+        400
+    );
+}

@@ -166,6 +166,29 @@
       <button class="primary">Save the gear</button>
     </form>
 
+    <form id="hooks" class="card pink">
+      <h2>Tell the rest of the homelab</h2>
+      <p class="muted small">After a round frees books. Keys and the webhook address stay on the server; this page only learns that they're saved. Test uses what's saved.</p>
+      <label>Jellyfin address <input name="jellyfin_url" type="url" placeholder="http://jellyfin:8096"></label>
+      <label>Jellyfin API key <input name="jellyfin_key" type="password" autocomplete="off"></label>
+      <div class="row">
+        <button type="button" class="ghost small" data-test="jellyfin">Test Jellyfin</button>
+        <button type="button" class="ghost small" data-forget="jellyfin_key">Forget the key</button>
+      </div>
+      <label>Plex address <input name="plex_url" type="url" placeholder="http://plex:32400"></label>
+      <label>Plex token <input name="plex_token" type="password" autocomplete="off"></label>
+      <div class="row">
+        <button type="button" class="ghost small" data-test="plex">Test Plex</button>
+        <button type="button" class="ghost small" data-forget="plex_token">Forget the token</button>
+      </div>
+      <label>Webhook address (a Discord webhook gets a chat message) <input name="webhook" type="password" autocomplete="off"></label>
+      <div class="row">
+        <button type="button" class="ghost small" data-test="webhook">Test the webhook</button>
+        <button type="button" class="ghost small" data-forget="webhook">Forget the webhook</button>
+      </div>
+      <button class="primary">Save the hooks</button>
+    </form>
+
     <div class="card orange">
       <h2>Take stuff home</h2>
       <div class="row">

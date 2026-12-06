@@ -241,6 +241,9 @@ impl App {
                 thread::spawn(move || crate::watch::self_check(&app));
                 Resp::ok(json!({"ok": true}))
             }
+            Route::Hooks => Resp::ok(lock(&self.file).hooks.public()),
+            Route::SaveHooks(h) => self.save_hooks(h),
+            Route::TestHook(t) => self.test_hook(t.hook),
             Route::Cover(asin) => self.cover(&asin),
             Route::Files => self.files(),
             Route::Listen => Resp::ok(json!({"books": listen::library(&self.output())})),
@@ -386,16 +389,62 @@ impl App {
                 .map(|b| (b.asin.clone(), b.meta.title.clone()))
                 .collect()
         };
-        self.grab_now(&picked, true);
-        format!("{} new book(s) broke out.", picked.len())
+        self.grab_now(&picked, true).summary(picked.len())
     }
 
-    fn grab_now(&self, picked: &[(String, String)], convert: bool) {
+    fn grab_now(&self, picked: &[(String, String)], convert: bool) -> shelf::Tally {
         let s = self.env.settings();
         let metas = shelf::metas(&lock(&self.books));
         let (options, abs) = (Self::options(&s), s.shelf());
         let out = convert.then_some((Path::new(&s.output), &options, &metas, &abs));
-        shelf::grab_books(&self.jobs, picked, Path::new(&s.source), s.small_downloads, out);
+        let tally = shelf::grab_books(&self.jobs, picked, Path::new(&s.source), s.small_downloads, out);
+        if convert {
+            self.tell_hooks(&tally, picked);
+        }
+        tally
+    }
+
+    /// Jellyfin, Plex and the webhook hear about freed books; a hook failing only makes a log line.
+    fn tell_hooks(&self, tally: &shelf::Tally, picked: &[(String, String)]) {
+        let hooks = lock(&self.file).hooks.clone();
+        let titles: Vec<String> = picked.iter().map(|(_, t)| t.clone()).collect();
+        for line in hooks.after_round(tally.freed, tally.failed, &titles) {
+            match line {
+                Ok(l) => self.jobs.say(l),
+                Err(e) => {
+                    eprintln!("{e}");
+                    self.jobs.say(e);
+                }
+            }
+        }
+    }
+
+    fn save_hooks(&self, new: route::HookSettings) -> Resp {
+        let mut file = lock(&self.file);
+        let mut hooks = file.hooks.clone();
+        if let Err(e) = hooks.update(new) {
+            return Resp::error(400, e);
+        }
+        let old = std::mem::replace(&mut file.hooks, hooks);
+        if let Err(e) = file.save() {
+            file.hooks = old;
+            return Resp::error(500, e);
+        }
+        Resp::ok(file.hooks.public())
+    }
+
+    /// Fires one saved hook on its own thread; the answer lands in the log.
+    fn test_hook(self: &Arc<Self>, hook: route::Hook) -> Resp {
+        let hooks = lock(&self.file).hooks.clone();
+        if !hooks.ready(hook) {
+            return Resp::error(400, "Fill that hook in and save it first.");
+        }
+        let app = Arc::clone(self);
+        thread::spawn(move || match hooks.test(hook) {
+            Ok(line) => app.jobs.say(line),
+            Err(e) => app.jobs.say(e),
+        });
+        Resp::ok(json!({"ok": true}))
     }
 
     fn grab(self: &Arc<Self>, asins: Vec<String>, convert: bool) -> Resp {
@@ -413,7 +462,9 @@ impl App {
                 .collect()
         };
         let name = if convert { "Grab & bust out" } else { "Grab" };
-        self.start(name, move |app| app.grab_now(&picked, convert))
+        self.start(name, move |app| {
+            app.grab_now(&picked, convert);
+        })
     }
 
     fn glue(self: &Arc<Self>, files: &[String], name: &str) -> Resp {

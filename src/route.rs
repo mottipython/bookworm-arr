@@ -125,6 +125,34 @@ pub struct AudibleSpot {
     pub seconds: f64,
 }
 
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Hook {
+    Jellyfin,
+    Plex,
+    Webhook,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct HookTest {
+    pub hook: Hook,
+}
+
+/// A secret left out (`null`) keeps the saved one; an empty one forgets it.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct HookSettings {
+    pub jellyfin_url: String,
+    #[serde(default)]
+    pub jellyfin_key: Option<String>,
+    pub plex_url: String,
+    #[serde(default)]
+    pub plex_token: Option<String>,
+    #[serde(default)]
+    pub webhook: Option<String>,
+}
+
 #[derive(Debug)]
 pub enum Route {
     Asset(&'static Asset),
@@ -180,6 +208,9 @@ pub enum Route {
     AbsLibraries(Abs),
     Cancel,
     CheckNow,
+    Hooks,
+    SaveHooks(HookSettings),
+    TestHook(HookTest),
 }
 
 impl Route {
@@ -323,6 +354,17 @@ fn validate(route: &Route) -> Result<(), Refusal> {
             short(&a.token, "The token")?;
         }
         Route::Audio(path) => short(path, "The file name")?,
+        Route::SaveHooks(h) => {
+            let secrets = [&h.jellyfin_key, &h.plex_token, &h.webhook];
+            [&h.jellyfin_url, &h.plex_url]
+                .into_iter()
+                .chain(secrets.into_iter().flatten())
+                .try_for_each(|t| short(t, "A hook setting"))?;
+            [&h.jellyfin_url, &h.plex_url]
+                .into_iter()
+                .chain(h.webhook.as_ref())
+                .try_for_each(|u| crate::hooks::check_url(u.trim()).map_err(|e| refuse(400, e)))?;
+        }
         Route::SavePosition(p) => {
             short(&p.book, "The book")?;
             if p.book.is_empty() || p.file >= 10_000 || !(0.0..1e7).contains(&p.seconds) {
@@ -375,6 +417,7 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("GET", "/api/settings") => Route::Settings,
         ("GET", "/api/accounts") => Route::Accounts,
         ("GET", "/api/version") => Route::Version,
+        ("GET", "/api/hooks") => Route::Hooks,
         ("GET", "/api/apikey") => Route::ApiKey,
         ("GET", "/api/export.csv") => Route::Export { html: false },
         ("GET", "/api/export.html") => Route::Export { html: true },
@@ -412,6 +455,8 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("POST", "/api/abs/libraries") => Route::AbsLibraries(body(raw)?),
         ("POST", "/api/cancel") => Route::Cancel,
         ("POST", "/api/check") => Route::CheckNow,
+        ("POST", "/api/hooks") => Route::SaveHooks(body(raw)?),
+        ("POST", "/api/hooks/test") => Route::TestHook(body(raw)?),
         ("POST", _) => return Err(not_found()),
         _ => return Err(refuse(405, "GET or POST only")),
     };
@@ -493,6 +538,22 @@ mod tests {
         assert!(put(r#"{"asin":"nope","seconds":1}"#).is_err());
         assert!(put(r#"{"asin":"B00IIS32NI","seconds":1,"x":0}"#).is_err());
         assert_eq!(parse("", "POST", "/api/audible/position", b"{}").unwrap_err().0, 404);
+    }
+
+    #[test]
+    fn hook_settings_are_checked() {
+        let save = |b: &str| parse("", "POST", "/api/hooks", b.as_bytes());
+        assert!(save(r#"{"jellyfin_url":"http://jf:8096","plex_url":"","webhook":"https://h.example/x"}"#).is_ok());
+        assert!(save(r#"{"jellyfin_url":"file:///etc","plex_url":""}"#).is_err());
+        assert!(save(r#"{"jellyfin_url":"","plex_url":"","webhook":"gopher://x"}"#).is_err());
+        assert!(save(r#"{"jellyfin_url":"","plex_url":"","jellyfin_key":"a\u0000b"}"#).is_err());
+        assert!(save(r#"{"jellyfin_url":"","plex_url":"","extra":1}"#).is_err());
+        let test = |b: &str| parse("", "POST", "/api/hooks/test", b.as_bytes());
+        assert!(matches!(
+            test(r#"{"hook":"plex"}"#),
+            Ok(Route::TestHook(HookTest { hook: Hook::Plex }))
+        ));
+        assert!(test(r#"{"hook":"ntfy"}"#).is_err());
     }
 
     #[test]

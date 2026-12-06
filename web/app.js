@@ -98,6 +98,7 @@ function enter() {
   loadBooks();
   loadAccounts();
   loadSettings();
+  loadHooks();
   loadVersion();
   poll();
 }
@@ -533,6 +534,55 @@ $("abs-find").addEventListener("click", guarded(async () => {
   form.abs_library.replaceChildren(...data.libraries.map((l) => el("option", { value: l.id, textContent: l.name })));
   if (data.libraries.some((l) => l.id === keep)) form.abs_library.value = keep;
   say(`Audiobookshelf has ${data.libraries.length} book libraries. Pick one and save.`, "good");
+}));
+
+// ---- Hooks ----
+
+const HOOK_SECRETS = { jellyfin_key: "jellyfin_key_set", plex_token: "plex_token_set", webhook: "webhook_set" };
+const forget = new Set();
+
+async function loadHooks() {
+  const h = await api("hooks").catch(oops);
+  if (!h) return;
+  const form = $("hooks");
+  form.jellyfin_url.value = h.jellyfin_url;
+  form.plex_url.value = h.plex_url;
+  forget.clear();
+  for (const [field, set] of Object.entries(HOOK_SECRETS)) {
+    form[field].value = "";
+    form[field].placeholder = h[set] ? "saved; leave empty to keep it" : "";
+  }
+  if (h.webhook_discord) form.webhook.placeholder = "a Discord webhook is saved; leave empty to keep it";
+}
+
+for (const button of document.querySelectorAll("[data-forget]")) {
+  button.addEventListener("click", () => {
+    const field = $("hooks")[button.dataset.forget];
+    forget.add(button.dataset.forget);
+    field.value = "";
+    field.placeholder = "forgotten when you save";
+  });
+}
+
+for (const button of document.querySelectorAll("[data-test]")) {
+  button.addEventListener("click", guarded(async () => {
+    await api("hooks/test", { hook: button.dataset.test });
+    say(`Poking ${button.dataset.test}...`);
+    setTimeout(poll, 1500);
+    setTimeout(poll, 11000);
+  }));
+}
+
+$("hooks").addEventListener("submit", guarded(async (event) => {
+  event.preventDefault();
+  const form = $("hooks");
+  const body = { jellyfin_url: form.jellyfin_url.value, plex_url: form.plex_url.value };
+  for (const field of Object.keys(HOOK_SECRETS)) {
+    body[field] = forget.has(field) ? "" : form[field].value || null;
+  }
+  await api("hooks", body);
+  say("Hooks saved.", "good");
+  loadHooks();
 }));
 
 $("check-now").addEventListener("click", guarded(async () => {
