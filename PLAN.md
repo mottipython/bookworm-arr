@@ -19,3 +19,8 @@
 - Core as a git dependency (see CONTEXT.md).
 - Server-sent events instead of polling, if polling ever feels slow.
 - [x] Player in the browser (Listen tab).
+- [x] Listen: sync the spot with Audible (one-file books).
+- [x] Library card: sign out the main account, drop the plain copy, update check.
+- [x] Hooks: Jellyfin refresh, Plex scan, webhook (Discord or JSON), with Test buttons.
+- [ ] Try the hooks and the Audible sync by hand against real Jellyfin, Plex, Discord and an Audible account.
+- [ ] Audible sync for chapter-split books (needs each file's length to map the whole-book clock).

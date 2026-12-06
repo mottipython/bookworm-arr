@@ -18,9 +18,14 @@ What it does:
   [ntfy](https://ntfy.sh) topic if Amazon moved the goalposts.
 - **Stars, tags, hiding and fixes** for Audible's wonkier details (they go into the file names and tags).
 - **Listen** to freed books in the browser: ±30 s, speed 0.75× to 2×, chapter files of split books, and it
-  remembers where you stopped.
+  remembers where you stopped. One-file books keep in step with Audible: it offers to jump to Audible's spot when
+  that's further on, and tells Audible where you got to.
 - **Glue** several freed books into one, without re-encoding.
 - **Take stuff home**: the shelf as a spreadsheet or web page, and every bookmark, clip and note from the Audible app as CSV.
+- **Tell the homelab**: after a round frees books it can ask Jellyfin and Plex to look again and post to a webhook
+  (a Discord webhook gets a chat message). Each has a **Test** button.
+- **Library card care**: sign out the main account (the old sign-in is kept as a backup folder), remove
+  audible-cli's leftover unlocked copy, and see when a newer bookworm-arr is out.
 - Live log and progress, and a **Chicken out** button.
 
 ## Install with Docker Compose
@@ -64,12 +69,13 @@ A fuller example with Audiobookshelf beside it is in [docker-compose.example.yml
 | `PUID`, `PGID` | `1000` | The user the bookworm runs as. It owns `/config`; make sure it can write `/downloads` and `/audiobooks`. |
 | `TZ` | `Etc/UTC` | Time zone for the log and the watcher. |
 | `BOOKWORM_CONFIG_DIR`, `AUDIBLE_CONFIG_DIR`, `BOOKWORM_CACHE_DIR` | `/config`, `/config/audible`, `/config/cache` | Where things are kept. |
+| `BOOKWORM_NO_UPDATE_CHECK` | empty | Set to `1` and the page never asks GitHub for the latest release. |
 | `BOOKWORM_DOWNLOADS`, `BOOKWORM_AUDIOBOOKS` | `/downloads`, `/audiobooks` | The only folders the web page may point at. |
 
 ## Scripts and the API
 
 Every page action is a JSON call under `/api/`. For scripts, use the API key from **Gear up** as an `X-Api-Key`
-header. Anything that changes something is a `POST` and also needs `X-Bookworm: 1`:
+header. Anything that changes something is a `POST` (or a `PUT`) and also needs `X-Bookworm: 1`:
 
 ```sh
 curl -X POST -H "X-Api-Key: $KEY" -H "X-Bookworm: 1" http://localhost:8484/api/grab-new

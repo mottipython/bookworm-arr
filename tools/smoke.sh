@@ -30,6 +30,17 @@ check "listen with session" "$(code -b $J $B/api/listen)" 200
 check "audio path escape" "$(code -b $J "$B/api/audio?f=..%2F..%2Fetc%2Fpasswd")" 404
 check "PUT position without CSRF header" "$(code -b $J -X PUT -d '{"book":"a.m4b","file":0,"seconds":1}' $B/api/position)" 403
 check "PUT position" "$(code -b $J -X PUT -H 'X-Bookworm: 1' -d '{"book":"a.m4b","file":0,"seconds":1}' $B/api/position)" 200
+check "Audible spot refused without login" "$(code "$B/api/audible/position?asin=B00IIS32NI")" 401
+check "Audible spot bad ASIN" "$(code -b $J "$B/api/audible/position?asin=..%2Fx")" 400
+check "Audible spot push without CSRF header" "$(code -b $J -X PUT -d '{"asin":"B00IIS32NI","seconds":1}' $B/api/audible/position)" 403
+check "Audible spot, nobody signed in" "$(code -b $J "$B/api/audible/position?asin=B00IIS32NI")" 409
+check "version with session" "$(code -b $J $B/api/version)" 200
+check "hooks refused without login" "$(code $B/api/hooks)" 401
+check "hooks save without CSRF header" "$(code -b $J -X POST -d '{"jellyfin_url":"","plex_url":""}' $B/api/hooks)" 403
+check "hooks refuse a file address" "$(code -b $J -X POST -H 'X-Bookworm: 1' -d '{"jellyfin_url":"file:///etc/passwd","plex_url":""}' $B/api/hooks)" 400
+check "hooks secret not echoed" "$(curl -s -b $J -X POST -H 'X-Bookworm: 1' -d '{"jellyfin_url":"http://127.0.0.1:9","jellyfin_key":"smoke-secret","plex_url":""}' $B/api/hooks | grep -c smoke-secret)" 0
+check "hook test, unset" "$(code -b $J -X POST -H 'X-Bookworm: 1' -d '{"hook":"plex"}' $B/api/hooks/test)" 400
+check "sign-out, nobody signed in" "$(code -b $J -X POST -H 'X-Bookworm: 1' $B/api/accounts/sign-out)" 409
 check "oversized body" "$(head -c 70000 /dev/zero | tr '\0' a | code -b $J -X POST -H 'X-Bookworm: 1' --data-binary @- $B/api/login)" 413
 check "apikey readable by session" "$(code -b $J $B/api/apikey)" 200
 KEY=$(curl -s -b $J $B/api/apikey | sed 's/.*"key":"\([0-9a-f]*\)".*/\1/')
@@ -37,6 +48,7 @@ check "API key works for GET" "$(code -H "X-Api-Key: $KEY" $B/api/books)" 200
 check "API key POST needs CSRF header" "$(code -H "X-Api-Key: $KEY" -X POST $B/api/cancel)" 403
 check "API key POST with header" "$(code -H "X-Api-Key: $KEY" -H 'X-Bookworm: 1' -X POST $B/api/cancel)" 200
 check "API key cannot read the key" "$(code -H "X-Api-Key: $KEY" $B/api/apikey)" 403
+check "API key cannot sign out" "$(code -H "X-Api-Key: $KEY" -H 'X-Bookworm: 1' -X POST $B/api/accounts/sign-out)" 403
 check "wrong API key" "$(code -H 'X-Api-Key: nope' $B/api/books)" 401
 check "logout" "$(code -b $J -X POST -H 'X-Bookworm: 1' $B/api/logout)" 200
 check "session gone after logout" "$(code -b $J $B/api/books)" 401

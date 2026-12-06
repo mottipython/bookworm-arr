@@ -98,6 +98,8 @@ function enter() {
   loadBooks();
   loadAccounts();
   loadSettings();
+  loadHooks();
+  loadVersion();
   poll();
 }
 
@@ -114,6 +116,7 @@ for (const tab of document.querySelectorAll(".tab")) {
     for (const panel of document.querySelectorAll(".panel")) panel.hidden = panel.id !== "tab-" + tab.dataset.tab;
     if (tab.dataset.tab === "glue") loadFiles();
     if (tab.dataset.tab === "listen") loadListen();
+    if (tab.dataset.tab === "gear") loadVersion();
   });
 }
 
@@ -249,7 +252,8 @@ $("edit").addEventListener("close", guarded(async () => {
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const audio = $("audio");
-const player = { book: null, file: 0, spots: {}, loading: false };
+const player = { book: null, file: 0, spots: {}, loading: false, sync: false, synced: 0 };
+const SYNC_EVERY = 120000;
 
 function clock(seconds) {
   const s = Math.max(0, Math.floor(seconds));
@@ -277,11 +281,43 @@ async function loadListen() {
 
 function openBook(b) {
   saveSpot();
+  pushAudible();
   player.book = b;
   const spot = player.spots[b.id];
   const file = spot ? Math.min(spot.file, b.files.length - 1) : 0;
   playFile(file, spot ? spot.seconds : 0, false);
   for (const id of ["back", "play", "ahead"]) $(id).disabled = false;
+  checkAudible(b, spot ? spot.seconds : 0);
+}
+
+/** Audible's spot syncs only for one-file books: a chapter split has no whole-book clock here. */
+async function checkAudible(b, local) {
+  const jump = $("audible-jump");
+  jump.hidden = true;
+  player.sync = false;
+  player.synced = local;
+  if (!b.asin || b.files.length !== 1) return;
+  const data = await api("audible/position?asin=" + encodeURIComponent(b.asin)).catch(() => null);
+  if (!data || player.book !== b) return;
+  player.sync = true;
+  if (data.seconds === null || data.seconds <= local + 30) return;
+  jump.textContent = `Jump to where Audible says (${clock(data.seconds)})`;
+  jump.hidden = false;
+  jump.onclick = () => {
+    jump.hidden = true;
+    player.synced = data.seconds;
+    if (player.loading) playFile(0, data.seconds, false);
+    else audio.currentTime = data.seconds;
+  };
+}
+
+function pushAudible() {
+  const b = player.book;
+  if (!b || !player.sync || player.loading || !Number.isFinite(audio.currentTime)) return;
+  const seconds = Math.floor(audio.currentTime);
+  if (Math.abs(seconds - player.synced) <= 5) return;
+  player.synced = seconds;
+  api("audible/position", { asin: b.asin, seconds }, "PUT").catch(() => {});
 }
 
 function playFile(index, at = 0, autoplay = true) {
@@ -343,13 +379,18 @@ audio.addEventListener("play", () => { $("play").textContent = "Pause"; });
 audio.addEventListener("pause", () => {
   $("play").textContent = "Play";
   saveSpot();
+  pushAudible();
 });
 audio.addEventListener("ended", () => {
   if (player.file < player.book.files.length - 1) playFile(player.file + 1);
 });
 audio.addEventListener("error", () => { if (player.book) oops(new Error("The player choked on that file.")); });
 setInterval(() => { if (!audio.paused) saveSpot(); }, 15000);
-window.addEventListener("pagehide", saveSpot);
+setInterval(() => { if (!audio.paused) pushAudible(); }, SYNC_EVERY);
+window.addEventListener("pagehide", () => {
+  saveSpot();
+  pushAudible();
+});
 
 // ---- Accounts and sign-in ----
 
@@ -360,6 +401,8 @@ async function loadAccounts() {
     el("span", { textContent: "Signed in: " + label }),
     i > 0 ? el("button", { class: "ghost small", textContent: "Sign this one out", onclick: job2("accounts/drop", { index: i }, loadAccounts) }) : null)));
   if (!data.accounts.length) $("accounts").append(el("li", { class: "muted", textContent: "No library card yet. Pick your store and sign in." }));
+  $("sign-out-main").hidden = !data.accounts.length;
+  $("plain-left").hidden = !data.plain_left;
   fillSelect($("store"), data.stores, true);
   $("adding").checked = data.accounts.length > 0;
 }
@@ -383,6 +426,21 @@ $("finish-sign-in").addEventListener("click", guarded(async () => {
   await api("signin/finish", { address });
   $("sign-in-steps").hidden = true;
   poll();
+}));
+
+$("sign-out-main").addEventListener("click", guarded(async () => {
+  if (!confirm("Sign out the main account? Added accounts go with it. The old sign-in folder is kept as a backup next to it.")) return;
+  await api("accounts/sign-out", {});
+  state.picked.clear();
+  loadAccounts();
+  loadBooks();
+  poll();
+}));
+
+$("drop-plain").addEventListener("click", guarded(async () => {
+  if (!confirm("Delete the unlocked audible.json? audible-cli will need its own sign-in after this.")) return;
+  await api("accounts/drop-plain", {});
+  loadAccounts();
 }));
 
 $("never-mind").addEventListener("click", () => {
@@ -448,6 +506,14 @@ async function loadSettings() {
   $("bookmarks-link").hidden = !s.has_bookmarks;
 }
 
+async function loadVersion() {
+  const v = await api("version").catch(() => null);
+  if (!v) return;
+  $("version").textContent = `Bookworm-arr ${v.version}` + (v.checks ? "" : " (update check is off)");
+  $("update-link").textContent = v.newer ? `${v.latest} is out. Have a look.` : "";
+  $("update-link").hidden = !v.newer;
+}
+
 $("settings").addEventListener("submit", guarded(async (event) => {
   event.preventDefault();
   const form = $("settings");
@@ -468,6 +534,55 @@ $("abs-find").addEventListener("click", guarded(async () => {
   form.abs_library.replaceChildren(...data.libraries.map((l) => el("option", { value: l.id, textContent: l.name })));
   if (data.libraries.some((l) => l.id === keep)) form.abs_library.value = keep;
   say(`Audiobookshelf has ${data.libraries.length} book libraries. Pick one and save.`, "good");
+}));
+
+// ---- Hooks ----
+
+const HOOK_SECRETS = { jellyfin_key: "jellyfin_key_set", plex_token: "plex_token_set", webhook: "webhook_set" };
+const forget = new Set();
+
+async function loadHooks() {
+  const h = await api("hooks").catch(oops);
+  if (!h) return;
+  const form = $("hooks");
+  form.jellyfin_url.value = h.jellyfin_url;
+  form.plex_url.value = h.plex_url;
+  forget.clear();
+  for (const [field, set] of Object.entries(HOOK_SECRETS)) {
+    form[field].value = "";
+    form[field].placeholder = h[set] ? "saved; leave empty to keep it" : "";
+  }
+  if (h.webhook_discord) form.webhook.placeholder = "a Discord webhook is saved; leave empty to keep it";
+}
+
+for (const button of document.querySelectorAll("[data-forget]")) {
+  button.addEventListener("click", () => {
+    const field = $("hooks")[button.dataset.forget];
+    forget.add(button.dataset.forget);
+    field.value = "";
+    field.placeholder = "forgotten when you save";
+  });
+}
+
+for (const button of document.querySelectorAll("[data-test]")) {
+  button.addEventListener("click", guarded(async () => {
+    await api("hooks/test", { hook: button.dataset.test });
+    say(`Poking ${button.dataset.test}...`);
+    setTimeout(poll, 1500);
+    setTimeout(poll, 11000);
+  }));
+}
+
+$("hooks").addEventListener("submit", guarded(async (event) => {
+  event.preventDefault();
+  const form = $("hooks");
+  const body = { jellyfin_url: form.jellyfin_url.value, plex_url: form.plex_url.value };
+  for (const field of Object.keys(HOOK_SECRETS)) {
+    body[field] = forget.has(field) ? "" : form[field].value || null;
+  }
+  await api("hooks", body);
+  say("Hooks saved.", "good");
+  loadHooks();
 }));
 
 $("check-now").addEventListener("click", guarded(async () => {

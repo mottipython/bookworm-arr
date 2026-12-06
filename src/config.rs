@@ -1,5 +1,5 @@
 //! Where things live, read from the environment, and the server's own file in the config folder.
-use crate::{auth::Hash, proxy::Trusted};
+use crate::{auth::Hash, hooks::Hooks, proxy::Trusted};
 use bookworm_breakout::{platform, shelf::settings};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -96,7 +96,7 @@ pub fn inside(root: &Path, relative: &str) -> Result<PathBuf> {
     confine(root, &root.join(rel).display().to_string())
 }
 
-/// `server.json`: the password hash, API key and alert topic. Mode 600.
+/// `server.json`: the password hash, API key, alert topic and hooks. Mode 600.
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct ServerFile {
@@ -104,6 +104,8 @@ pub struct ServerFile {
     pub api_key: String,
     /// ntfy topic address that hears about failed self-checks, such as https://ntfy.sh/my-topic.
     pub ntfy: String,
+    /// Jellyfin, Plex and the webhook, secrets included.
+    pub hooks: Hooks,
 }
 
 fn server_file() -> PathBuf {

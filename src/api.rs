@@ -6,6 +6,7 @@ use crate::{
     jobs::{Jobs, tidy},
     listen::{self, Span, Spots},
     route::{self, Route},
+    updates::{self, Updates},
     watch::Wake,
     web::Resp,
 };
@@ -19,7 +20,11 @@ use std::{
     io::{Read, Seek, SeekFrom},
     net::IpAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, mpsc::Sender},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::Sender,
+    },
     thread,
     time::Instant,
 };
@@ -56,6 +61,22 @@ pub struct App {
     pub check: Mutex<Value>,
     pub wake: Mutex<Option<Sender<Wake>>>,
     spots: Spots,
+    /// Audible calls running for the player, so they can't tie up every worker.
+    asking: AtomicUsize,
+    updates: Updates,
+    update_check: bool,
+}
+
+/// At most this many player calls to Audible at once; the rest are told to wait.
+const MAX_ASKING: usize = 2;
+
+/// Gives back an Audible slot even if the call panics.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -109,6 +130,9 @@ impl App {
             check: Mutex::new(Value::Null),
             wake: Mutex::default(),
             spots: Spots::default(),
+            asking: AtomicUsize::new(0),
+            updates: Updates::default(),
+            update_check: !updates::disabled(),
         })
     }
 
@@ -152,7 +176,16 @@ impl App {
         if who.writes && !auth::csrf_ok(who.csrf.as_deref()) {
             return Resp::error(403, format!("Missing the {} header.", auth::CSRF_HEADER));
         }
-        let session_only = matches!(route, Route::ApiKey | Route::NewApiKey | Route::ChangePassword(_));
+        let session_only = matches!(
+            route,
+            Route::ApiKey
+                | Route::NewApiKey
+                | Route::ChangePassword(_)
+                | Route::SignOutMain
+                | Route::DropPlainCopy
+                | Route::SaveHooks(_)
+                | Route::TestHook(_)
+        );
         if session_only && access != Access::Session {
             return Resp::error(403, "Only a logged-in browser can do that, not the API key.");
         }
@@ -187,6 +220,9 @@ impl App {
             Route::SignInStart(s) => self.sign_in_start(&s.country, s.adding),
             Route::SignInFinish(s) => self.sign_in_finish(s.address),
             Route::DropAccount(i) => drop_account(i.index),
+            Route::SignOutMain => self.sign_out_main(),
+            Route::DropPlainCopy => drop_plain_copy(),
+            Route::Version => self.version(),
             Route::Refresh => self.start("Peeking at your shelf", |app| app.load()),
             Route::Grab(g) => self.grab(g.asins, g.convert),
             Route::GrabNew => self.start("Grabbing the new stuff", |app| {
@@ -211,6 +247,9 @@ impl App {
                 thread::spawn(move || crate::watch::self_check(&app));
                 Resp::ok(json!({"ok": true}))
             }
+            Route::Hooks => Resp::ok(lock(&self.file).hooks.public()),
+            Route::SaveHooks(h) => self.save_hooks(h),
+            Route::TestHook(t) => self.test_hook(t.hook),
             Route::Cover(asin) => self.cover(&asin),
             Route::Files => self.files(),
             Route::Listen => Resp::ok(json!({"books": listen::library(&self.output())})),
@@ -220,6 +259,14 @@ impl App {
                 Ok(()) => Resp::ok(json!({"ok": true})),
                 Err(e) => Resp::error(500, format!("Couldn't save the spot: {e}")),
             },
+            Route::AudiblePosition(asin) => self.ask_audible(|| {
+                let seconds = shelf::client_for(&asin)?.position(&asin)?;
+                Ok(json!({"asin": asin, "seconds": seconds}))
+            }),
+            Route::PushPosition(p) => self.ask_audible(|| {
+                shelf::client_for(&p.asin)?.set_position(&p.asin, p.seconds)?;
+                Ok(json!({"ok": true}))
+            }),
         }
     }
 
@@ -348,16 +395,62 @@ impl App {
                 .map(|b| (b.asin.clone(), b.meta.title.clone()))
                 .collect()
         };
-        self.grab_now(&picked, true);
-        format!("{} new book(s) broke out.", picked.len())
+        self.grab_now(&picked, true).summary(picked.len())
     }
 
-    fn grab_now(&self, picked: &[(String, String)], convert: bool) {
+    fn grab_now(&self, picked: &[(String, String)], convert: bool) -> shelf::Tally {
         let s = self.env.settings();
         let metas = shelf::metas(&lock(&self.books));
         let (options, abs) = (Self::options(&s), s.shelf());
         let out = convert.then_some((Path::new(&s.output), &options, &metas, &abs));
-        shelf::grab_books(&self.jobs, picked, Path::new(&s.source), s.small_downloads, out);
+        let tally = shelf::grab_books(&self.jobs, picked, Path::new(&s.source), s.small_downloads, out);
+        if convert {
+            self.tell_hooks(&tally, picked);
+        }
+        tally
+    }
+
+    /// Jellyfin, Plex and the webhook hear about freed books; a hook failing only makes a log line.
+    fn tell_hooks(&self, tally: &shelf::Tally, picked: &[(String, String)]) {
+        let hooks = lock(&self.file).hooks.clone();
+        let titles: Vec<String> = picked.iter().map(|(_, t)| t.clone()).collect();
+        for line in hooks.after_round(tally.freed, tally.failed, &titles) {
+            match line {
+                Ok(l) => self.jobs.say(l),
+                Err(e) => {
+                    eprintln!("{e}");
+                    self.jobs.say(e);
+                }
+            }
+        }
+    }
+
+    fn save_hooks(&self, new: route::HookSettings) -> Resp {
+        let mut file = lock(&self.file);
+        let mut hooks = file.hooks.clone();
+        if let Err(e) = hooks.update(new) {
+            return Resp::error(400, e);
+        }
+        let old = std::mem::replace(&mut file.hooks, hooks);
+        if let Err(e) = file.save() {
+            file.hooks = old;
+            return Resp::error(500, e);
+        }
+        Resp::ok(file.hooks.public())
+    }
+
+    /// Fires one saved hook on its own thread; the answer lands in the log.
+    fn test_hook(self: &Arc<Self>, hook: route::Hook) -> Resp {
+        let hooks = lock(&self.file).hooks.clone();
+        if !hooks.ready(hook) {
+            return Resp::error(400, "Fill that hook in and save it first.");
+        }
+        let app = Arc::clone(self);
+        thread::spawn(move || match hooks.test(hook) {
+            Ok(line) => app.jobs.say(line),
+            Err(e) => app.jobs.say(e),
+        });
+        Resp::ok(json!({"ok": true}))
     }
 
     fn grab(self: &Arc<Self>, asins: Vec<String>, convert: bool) -> Resp {
@@ -375,7 +468,9 @@ impl App {
                 .collect()
         };
         let name = if convert { "Grab & bust out" } else { "Grab" };
-        self.start(name, move |app| app.grab_now(&picked, convert))
+        self.start(name, move |app| {
+            app.grab_now(&picked, convert);
+        })
     }
 
     fn glue(self: &Arc<Self>, files: &[String], name: &str) -> Resp {
@@ -664,6 +759,70 @@ impl App {
         resp.with("Accept-Ranges", "bytes".into())
     }
 
+    /// The main sign-in folder, added accounts included, moved aside with a timestamp.
+    fn sign_out_main(&self) -> Resp {
+        let dir = platform::audible_dir();
+        if audible::accounts().is_empty() {
+            return Resp::error(409, "Nobody is signed in.");
+        }
+        if !audible::auth_file().starts_with(&dir) {
+            return Resp::error(409, "BOOKWORM_AUDIBLE_AUTH picks the sign-in; change that instead.");
+        }
+        if let Err(e) = self.jobs.claim("Signing out") {
+            return Resp::error(409, e);
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let backup = dir.with_file_name(format!("Audible-signed-out-{stamp}"));
+        let moved = fs::rename(&dir, &backup);
+        if moved.is_ok() {
+            lock(&self.books).clear();
+            *lock(&self.pending) = None;
+        }
+        self.jobs.release();
+        match moved {
+            Ok(()) => {
+                self.jobs
+                    .say(format!("Signed out. The old sign-in is kept in {}.", backup.display()));
+                Resp::ok(json!({"ok": true, "backup": backup}))
+            }
+            Err(e) => Resp::error(500, format!("Couldn't sign out: {e}")),
+        }
+    }
+
+    /// The running version and GitHub's latest release; a stale answer is refreshed in the background.
+    fn version(self: &Arc<Self>) -> Resp {
+        if self.update_check && self.updates.due(Instant::now()) {
+            let app = Arc::clone(self);
+            thread::spawn(move || app.updates.store(Instant::now(), updates::fetch()));
+        }
+        let latest = self.updates.latest();
+        Resp::ok(json!({
+            "version": updates::CURRENT,
+            "latest": latest,
+            "newer": latest.as_deref().is_some_and(|l| updates::newer(l, updates::CURRENT)),
+            "checks": self.update_check,
+        }))
+    }
+
+    /// One call to Audible for the player, on this worker, with at most [`MAX_ASKING`] at a time.
+    fn ask_audible(&self, call: impl FnOnce() -> Result<Value, String>) -> Resp {
+        if audible::accounts().is_empty() {
+            return Resp::error(409, "Not signed in to Audible.");
+        }
+        if self.asking.fetch_add(1, Ordering::SeqCst) >= MAX_ASKING {
+            self.asking.fetch_sub(1, Ordering::SeqCst);
+            return Resp::error(503, "Audible is already being asked. Try again in a moment.")
+                .with("Retry-After", "5".into());
+        }
+        let _slot = Slot(&self.asking);
+        match call() {
+            Ok(v) => Resp::ok(v),
+            Err(e) => Resp::error(502, tidy(&e)),
+        }
+    }
+
     /// Freed books under the audiobooks folder, for the glue picker.
     fn files(&self) -> Resp {
         let mut found = Vec::new();
@@ -712,7 +871,18 @@ fn accounts() -> Resp {
         .map(|p| json!(audible::Auth::load(p).map_or_else(|_| "an account".into(), |a| a.label())))
         .collect();
     let stores: Vec<&str> = audible::LOCALES.iter().map(|l| l.country).collect();
-    Resp::ok(json!({"accounts": list, "stores": stores}))
+    let plain_left = audible::plain_copy_left().is_some();
+    Resp::ok(json!({"accounts": list, "stores": stores, "plain_left": plain_left}))
+}
+
+fn drop_plain_copy() -> Resp {
+    let Some(plain) = audible::plain_copy_left() else {
+        return Resp::error(404, "There's no plain copy next to a sealed sign-in.");
+    };
+    match fs::remove_file(&plain) {
+        Ok(()) => Resp::ok(json!({"ok": true})),
+        Err(e) => Resp::error(500, format!("Couldn't remove it: {e}")),
+    }
 }
 
 /// Signs out an added account by renaming its file, as the window does; the main one stays.
