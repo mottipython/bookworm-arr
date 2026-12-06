@@ -288,11 +288,13 @@ function playFile(index, at = 0, autoplay = true) {
   player.file = index;
   player.loading = true;
   audio.src = "api/audio?f=" + encodeURIComponent(player.book.files[index].path);
-  audio.addEventListener("loadedmetadata", () => {
+  // Assigned, not added, so switching before the file loads doesn't leave the old one waiting.
+  audio.onloadedmetadata = () => {
+    audio.onloadedmetadata = null;
     audio.currentTime = Math.min(at, audio.duration || at);
     player.loading = false;
     if (autoplay) audio.play().catch(oops);
-  }, { once: true });
+  };
   setSpeed();
   drawNow();
 }
