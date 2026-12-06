@@ -193,10 +193,19 @@ fn hooks_need_login_and_csrf_and_never_show_secrets() {
         call("POST", "/api/hooks/test", r#"{"hook":"plex"}"#, Some(KEY), false).status,
         403
     );
+    assert_eq!(
+        call("POST", "/api/hooks", save, Some(KEY), true).status,
+        403,
+        "the API key can't change hooks"
+    );
+    assert_eq!(
+        call("POST", "/api/hooks/test", r#"{"hook":"plex"}"#, Some(KEY), true).status,
+        403
+    );
     let bad = r#"{"jellyfin_url":"file:///etc/passwd","plex_url":""}"#;
-    assert_eq!(call("POST", "/api/hooks", bad, Some(KEY), true).status, 400);
+    assert_eq!(browser("POST", "/api/hooks", bad, true).status, 400);
 
-    let saved = call("POST", "/api/hooks", save, Some(KEY), true);
+    let saved = browser("POST", "/api/hooks", save, true);
     assert_eq!(saved.status, 200);
     let shown = call("GET", "/api/hooks", "", Some(KEY), false);
     for body in [&saved.body, &shown.body] {
@@ -221,18 +230,18 @@ fn hooks_need_login_and_csrf_and_never_show_secrets() {
     }
 
     let forget = r#"{"jellyfin_url":"","plex_url":"","webhook":""}"#;
-    assert_eq!(call("POST", "/api/hooks", forget, Some(KEY), true).status, 200);
+    assert_eq!(browser("POST", "/api/hooks", forget, true).status, 200);
     let h = json(&call("GET", "/api/hooks", "", Some(KEY), false));
     assert_eq!(
         (h["webhook_set"].as_bool(), h["plex_token_set"].as_bool()),
         (Some(false), Some(false))
     );
     assert_eq!(
-        call("POST", "/api/hooks/test", r#"{"hook":"webhook"}"#, Some(KEY), true).status,
+        browser("POST", "/api/hooks/test", r#"{"hook":"webhook"}"#, true).status,
         400
     );
     assert_eq!(
-        call("POST", "/api/hooks/test", r#"{"hook":"jellyfin"}"#, Some(KEY), true).status,
+        browser("POST", "/api/hooks/test", r#"{"hook":"jellyfin"}"#, true).status,
         400
     );
 }

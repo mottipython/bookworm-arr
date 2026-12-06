@@ -34,6 +34,11 @@ pub fn check_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// An address without its query or fragment, where a pasted token could hide.
+fn no_query(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or_default()
+}
+
 pub fn is_discord(url: &str) -> bool {
     ["discord.com/api/webhooks/", "discordapp.com/api/webhooks/"]
         .iter()
@@ -85,8 +90,8 @@ impl Hooks {
     /// For the page: addresses that hold no secret, and only whether each secret is set.
     pub fn public(&self) -> Value {
         json!({
-            "jellyfin_url": self.jellyfin_url, "jellyfin_key_set": !self.jellyfin_key.is_empty(),
-            "plex_url": self.plex_url, "plex_token_set": !self.plex_token.is_empty(),
+            "jellyfin_url": no_query(&self.jellyfin_url), "jellyfin_key_set": !self.jellyfin_key.is_empty(),
+            "plex_url": no_query(&self.plex_url), "plex_token_set": !self.plex_token.is_empty(),
             "webhook_set": !self.webhook.is_empty(), "webhook_discord": is_discord(&self.webhook),
         })
     }
@@ -136,6 +141,8 @@ impl Hooks {
             Hook::Jellyfin => ureq::post(under(&self.jellyfin_url, "/Library/Refresh"))
                 .config()
                 .timeout_global(Some(TIMEOUT))
+                // A redirect must not carry the token to another host.
+                .max_redirects(0)
                 .build()
                 .header("X-Emby-Token", &self.jellyfin_key)
                 .send_empty(),
@@ -143,12 +150,16 @@ impl Hooks {
             Hook::Plex => ureq::get(under(&self.plex_url, "/library/sections/all/refresh"))
                 .config()
                 .timeout_global(Some(TIMEOUT))
+                // A redirect must not carry the token to another host.
+                .max_redirects(0)
                 .build()
                 .header("X-Plex-Token", &self.plex_token)
                 .call(),
             Hook::Webhook => ureq::post(&self.webhook)
                 .config()
                 .timeout_global(Some(TIMEOUT))
+                // A redirect must not carry the token to another host.
+                .max_redirects(0)
                 .build()
                 .header("Content-Type", "application/json")
                 .send(body.to_string()),
@@ -265,5 +276,7 @@ mod tests {
         };
         h.update(moved).unwrap();
         assert!(h.jellyfin_key.is_empty(), "a new address must not inherit the old key");
+        h.jellyfin_url = "http://jf:8096/?api_key=leak#x".into();
+        assert_eq!(h.public()["jellyfin_url"], "http://jf:8096/");
     }
 }

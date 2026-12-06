@@ -178,7 +178,13 @@ impl App {
         }
         let session_only = matches!(
             route,
-            Route::ApiKey | Route::NewApiKey | Route::ChangePassword(_) | Route::SignOutMain | Route::DropPlainCopy
+            Route::ApiKey
+                | Route::NewApiKey
+                | Route::ChangePassword(_)
+                | Route::SignOutMain
+                | Route::DropPlainCopy
+                | Route::SaveHooks(_)
+                | Route::TestHook(_)
         );
         if session_only && access != Access::Session {
             return Resp::error(403, "Only a logged-in browser can do that, not the API key.");
