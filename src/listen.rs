@@ -112,6 +112,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, books: &mut Vec<Value>) {
             "id": relative(root, id),
             "title": title,
             "author": author.unwrap_or_default(),
+            "asin": bookworm_breakout::read_asin(folder),
             "files": files.iter().map(|f| json!({"path": relative(root, f), "name": name(f)})).collect::<Vec<_>>(),
         })
     };

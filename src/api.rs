@@ -19,7 +19,11 @@ use std::{
     io::{Read, Seek, SeekFrom},
     net::IpAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, mpsc::Sender},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::Sender,
+    },
     thread,
     time::Instant,
 };
@@ -56,6 +60,20 @@ pub struct App {
     pub check: Mutex<Value>,
     pub wake: Mutex<Option<Sender<Wake>>>,
     spots: Spots,
+    /// Audible calls running for the player, so they can't tie up every worker.
+    asking: AtomicUsize,
+}
+
+/// At most this many player calls to Audible at once; the rest are told to wait.
+const MAX_ASKING: usize = 2;
+
+/// Gives back an Audible slot even if the call panics.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -109,6 +127,7 @@ impl App {
             check: Mutex::new(Value::Null),
             wake: Mutex::default(),
             spots: Spots::default(),
+            asking: AtomicUsize::new(0),
         })
     }
 
@@ -220,6 +239,14 @@ impl App {
                 Ok(()) => Resp::ok(json!({"ok": true})),
                 Err(e) => Resp::error(500, format!("Couldn't save the spot: {e}")),
             },
+            Route::AudiblePosition(asin) => self.ask_audible(|| {
+                let seconds = shelf::client_for(&asin)?.position(&asin)?;
+                Ok(json!({"asin": asin, "seconds": seconds}))
+            }),
+            Route::PushPosition(p) => self.ask_audible(|| {
+                shelf::client_for(&p.asin)?.set_position(&p.asin, p.seconds)?;
+                Ok(json!({"ok": true}))
+            }),
         }
     }
 
@@ -662,6 +689,23 @@ impl App {
             }
         };
         resp.with("Accept-Ranges", "bytes".into())
+    }
+
+    /// One call to Audible for the player, on this worker, with at most [`MAX_ASKING`] at a time.
+    fn ask_audible(&self, call: impl FnOnce() -> Result<Value, String>) -> Resp {
+        if audible::accounts().is_empty() {
+            return Resp::error(409, "Not signed in to Audible.");
+        }
+        if self.asking.fetch_add(1, Ordering::SeqCst) >= MAX_ASKING {
+            self.asking.fetch_sub(1, Ordering::SeqCst);
+            return Resp::error(503, "Audible is already being asked. Try again in a moment.")
+                .with("Retry-After", "5".into());
+        }
+        let _slot = Slot(&self.asking);
+        match call() {
+            Ok(v) => Resp::ok(v),
+            Err(e) => Resp::error(502, tidy(&e)),
+        }
     }
 
     /// Freed books under the audiobooks folder, for the glue picker.

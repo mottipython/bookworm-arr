@@ -249,7 +249,8 @@ $("edit").addEventListener("close", guarded(async () => {
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const audio = $("audio");
-const player = { book: null, file: 0, spots: {}, loading: false };
+const player = { book: null, file: 0, spots: {}, loading: false, sync: false, synced: 0 };
+const SYNC_EVERY = 120000;
 
 function clock(seconds) {
   const s = Math.max(0, Math.floor(seconds));
@@ -277,11 +278,43 @@ async function loadListen() {
 
 function openBook(b) {
   saveSpot();
+  pushAudible();
   player.book = b;
   const spot = player.spots[b.id];
   const file = spot ? Math.min(spot.file, b.files.length - 1) : 0;
   playFile(file, spot ? spot.seconds : 0, false);
   for (const id of ["back", "play", "ahead"]) $(id).disabled = false;
+  checkAudible(b, spot ? spot.seconds : 0);
+}
+
+/** Audible's spot syncs only for one-file books: a chapter split has no whole-book clock here. */
+async function checkAudible(b, local) {
+  const jump = $("audible-jump");
+  jump.hidden = true;
+  player.sync = false;
+  player.synced = local;
+  if (!b.asin || b.files.length !== 1) return;
+  const data = await api("audible/position?asin=" + encodeURIComponent(b.asin)).catch(() => null);
+  if (!data || player.book !== b) return;
+  player.sync = true;
+  if (data.seconds === null || data.seconds <= local + 30) return;
+  jump.textContent = `Jump to where Audible says (${clock(data.seconds)})`;
+  jump.hidden = false;
+  jump.onclick = () => {
+    jump.hidden = true;
+    player.synced = data.seconds;
+    if (player.loading) playFile(0, data.seconds, false);
+    else audio.currentTime = data.seconds;
+  };
+}
+
+function pushAudible() {
+  const b = player.book;
+  if (!b || !player.sync || player.loading || !Number.isFinite(audio.currentTime)) return;
+  const seconds = Math.floor(audio.currentTime);
+  if (Math.abs(seconds - player.synced) <= 5) return;
+  player.synced = seconds;
+  api("audible/position", { asin: b.asin, seconds }, "PUT").catch(() => {});
 }
 
 function playFile(index, at = 0, autoplay = true) {
@@ -343,13 +376,18 @@ audio.addEventListener("play", () => { $("play").textContent = "Pause"; });
 audio.addEventListener("pause", () => {
   $("play").textContent = "Play";
   saveSpot();
+  pushAudible();
 });
 audio.addEventListener("ended", () => {
   if (player.file < player.book.files.length - 1) playFile(player.file + 1);
 });
 audio.addEventListener("error", () => { if (player.book) oops(new Error("The player choked on that file.")); });
 setInterval(() => { if (!audio.paused) saveSpot(); }, 15000);
-window.addEventListener("pagehide", saveSpot);
+setInterval(() => { if (!audio.paused) pushAudible(); }, SYNC_EVERY);
+window.addEventListener("pagehide", () => {
+  saveSpot();
+  pushAudible();
+});
 
 // ---- Accounts and sign-in ----
 

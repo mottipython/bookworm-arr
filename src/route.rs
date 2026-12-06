@@ -118,6 +118,13 @@ pub struct Position {
     pub seconds: f64,
 }
 
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AudibleSpot {
+    pub asin: String,
+    pub seconds: f64,
+}
+
 #[derive(Debug)]
 pub enum Route {
     Asset(&'static Asset),
@@ -147,6 +154,9 @@ pub enum Route {
     Audio(String),
     Positions,
     SavePosition(Position),
+    /// Audible's last-heard spot for an ASIN.
+    AudiblePosition(String),
+    PushPosition(AudibleSpot),
     Setup(Password),
     Login(Password),
     Logout,
@@ -314,6 +324,13 @@ fn validate(route: &Route) -> Result<(), Refusal> {
                 return Err(refuse(400, "That spot doesn't look right"));
             }
         }
+        Route::AudiblePosition(a) => asin(a)?,
+        Route::PushPosition(p) => {
+            asin(&p.asin)?;
+            if !(0.0..1e7).contains(&p.seconds) {
+                return Err(refuse(400, "That spot doesn't look right"));
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -361,6 +378,8 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("GET", "/api/audio") => Route::Audio(query_value(&query, "f").unwrap_or_default()),
         ("GET", "/api/position") => Route::Positions,
         ("PUT", "/api/position") => Route::SavePosition(body(raw)?),
+        ("GET", "/api/audible/position") => Route::AudiblePosition(query_value(&query, "asin").unwrap_or_default()),
+        ("PUT", "/api/audible/position") => Route::PushPosition(body(raw)?),
         ("GET", p) if p.starts_with("/api/cover/") => {
             let id = &p["/api/cover/".len()..];
             asin(id)?;
@@ -441,6 +460,31 @@ mod tests {
         assert!(parse("", "POST", "/api/signin/start", br#"{"country":"uk"}"#).is_ok());
         let big = vec![b' '; MAX_BODY + 1];
         assert_eq!(parse("", "POST", "/api/login", &big).unwrap_err().0, 413);
+    }
+
+    #[test]
+    fn audible_spots_need_a_real_asin() {
+        let get = |q: &str| parse("", "GET", &format!("/api/audible/position?asin={q}"), b"");
+        assert!(matches!(get("B00IIS32NI"), Ok(Route::AudiblePosition(a)) if a == "B00IIS32NI"));
+        for bad in [
+            "",
+            "B00IIS32N",
+            "B00IIS32NI1",
+            "B00IIS32N%2F",
+            "..%2F..%2Fetc",
+            "B00IIS32N%C3%A9",
+        ] {
+            assert_eq!(get(bad).unwrap_err().0, 400, "{bad}");
+        }
+        let put = |b: &str| parse("", "PUT", "/api/audible/position", b.as_bytes());
+        assert!(matches!(
+            put(r#"{"asin":"B00IIS32NI","seconds":61.5}"#),
+            Ok(Route::PushPosition(_))
+        ));
+        assert!(put(r#"{"asin":"B00IIS32NI","seconds":-1}"#).is_err());
+        assert!(put(r#"{"asin":"nope","seconds":1}"#).is_err());
+        assert!(put(r#"{"asin":"B00IIS32NI","seconds":1,"x":0}"#).is_err());
+        assert_eq!(parse("", "POST", "/api/audible/position", b"{}").unwrap_err().0, 404);
     }
 
     #[test]
