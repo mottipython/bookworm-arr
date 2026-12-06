@@ -260,10 +260,13 @@ impl App {
             return Resp::error(400, format!("At least {} characters, please.", auth::MIN_PASSWORD));
         }
         let mut file = lock(&self.file);
-        file.password = Some(Hash::new(new, auth::ITERATIONS));
-        if let Err(e) = file.save() {
+        // Changed on a copy, so a failed save leaves the old password in force.
+        let mut changed = file.clone();
+        changed.password = Some(Hash::new(new, auth::ITERATIONS));
+        if let Err(e) = changed.save() {
             return Resp::error(500, e);
         }
+        *file = changed;
         drop(file);
         self.sessions.end_all();
         self.logged_in()
@@ -335,16 +338,15 @@ impl App {
                 .map(|b| (b.asin.clone(), b.meta.title.clone()))
                 .collect()
         };
-        self.grab_now(&picked, true);
-        format!("{} new book(s) broke out.", picked.len())
+        self.grab_now(&picked, true).summary(picked.len())
     }
 
-    fn grab_now(&self, picked: &[(String, String)], convert: bool) {
+    fn grab_now(&self, picked: &[(String, String)], convert: bool) -> shelf::Tally {
         let s = self.env.settings();
         let metas = shelf::metas(&lock(&self.books));
         let (options, abs) = (Self::options(&s), s.shelf());
         let out = convert.then_some((Path::new(&s.output), &options, &metas, &abs));
-        shelf::grab_books(&self.jobs, picked, Path::new(&s.source), s.small_downloads, out);
+        shelf::grab_books(&self.jobs, picked, Path::new(&s.source), s.small_downloads, out)
     }
 
     fn grab(self: &Arc<Self>, asins: Vec<String>, convert: bool) -> Resp {
@@ -362,7 +364,9 @@ impl App {
                 .collect()
         };
         let name = if convert { "Grab & bust out" } else { "Grab" };
-        self.start(name, move |app| app.grab_now(&picked, convert))
+        self.start(name, move |app| {
+            app.grab_now(&picked, convert);
+        })
     }
 
     fn glue(self: &Arc<Self>, files: &[String], name: &str) -> Resp {
