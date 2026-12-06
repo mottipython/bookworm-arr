@@ -18,6 +18,17 @@ fn header(rq: &Request, name: &str) -> Option<String> {
         .map(|h| h.value.as_str().to_owned())
 }
 
+/// Every `X-Forwarded-For` line joined in order, so a client's own line cannot hide the proxy's.
+fn forwarded_for(rq: &Request) -> Option<String> {
+    let lines: Vec<&str> = rq
+        .headers()
+        .iter()
+        .filter(|h| h.field.equiv("X-Forwarded-For"))
+        .map(|h| h.value.as_str())
+        .collect();
+    (!lines.is_empty()).then(|| lines.join(","))
+}
+
 fn answer(app: &Arc<App>, rq: &mut Request) -> Resp {
     let method = rq.method().as_str().to_owned();
     let url = rq.url().to_owned();
@@ -29,7 +40,10 @@ fn answer(app: &Arc<App>, rq: &mut Request) -> Resp {
         return Resp::error(400, "The request broke off");
     }
     let who = Caller {
-        ip: rq.remote_addr().map_or(IpAddr::from([0, 0, 0, 0]), |a| a.ip()),
+        ip: app.env.trusted_proxies.client(
+            rq.remote_addr().map_or(IpAddr::from([0, 0, 0, 0]), |a| a.ip()),
+            forwarded_for(rq).as_deref(),
+        ),
         token: header(rq, "Cookie").and_then(|c| route::cookie(&c).map(String::from)),
         api_key: header(rq, "X-Api-Key"),
         csrf: header(rq, auth::CSRF_HEADER),

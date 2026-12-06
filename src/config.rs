@@ -1,5 +1,5 @@
 //! Where things live, read from the environment, and the server's own file in the config folder.
-use crate::auth::Hash;
+use crate::{auth::Hash, proxy::Trusted};
 use bookworm_breakout::{platform, shelf::settings};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,6 +16,7 @@ pub struct Env {
     pub secure_cookies: bool,
     pub downloads: PathBuf,
     pub audiobooks: PathBuf,
+    pub trusted_proxies: Trusted,
 }
 
 fn var(name: &str, default: &str) -> String {
@@ -33,6 +34,7 @@ impl Env {
             secure_cookies: var("BOOKWORM_SECURE_COOKIES", "0") == "1",
             downloads: PathBuf::from(var("BOOKWORM_DOWNLOADS", "/downloads")),
             audiobooks: PathBuf::from(var("BOOKWORM_AUDIOBOOKS", "/audiobooks")),
+            trusted_proxies: Trusted::parse(&var("BOOKWORM_TRUSTED_PROXIES", ""))?,
         })
     }
 

@@ -1,8 +1,8 @@
-//! Everything a stranger controls before logging in: method, address, cookie and body.
+//! Everything a stranger controls before logging in: method, address, cookie, body and X-Forwarded-For.
 #![no_main]
-use bookworm_arr::{config, route};
+use bookworm_arr::{config, proxy::Trusted, route};
 use libfuzzer_sys::fuzz_target;
-use std::path::Path;
+use std::{net::IpAddr, path::Path};
 
 const METHODS: [&str; 4] = ["GET", "POST", "PUT", "HEAD"];
 
@@ -19,4 +19,7 @@ fuzz_target!(|data: &[u8]| {
     let _ = route::decode(url);
     let _ = config::base_url(url);
     let _ = config::inside(Path::new("/audiobooks"), url);
+    let _ = Trusted::parse(url);
+    let proxies = Trusted::parse("10.0.0.0/8, fd00::/8").unwrap();
+    let _ = proxies.client(IpAddr::from([10, 0, 0, 1]), Some(body));
 });

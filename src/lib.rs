@@ -3,6 +3,7 @@ pub mod api;
 pub mod auth;
 pub mod config;
 pub mod jobs;
+pub mod proxy;
 pub mod route;
 pub mod watch;
 pub mod web;
