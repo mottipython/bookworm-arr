@@ -185,6 +185,9 @@ pub enum Route {
     Files,
     /// Space the locked downloads and leftover `.part` files take.
     Storage,
+    Stats,
+    Failed,
+    RetryFailed,
     /// Deletes the locked downloads of freed books and the leftover `.part` files.
     CleanStorage,
     Listen,
@@ -434,6 +437,8 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("GET", "/api/bookmarks.csv") => Route::BookmarksCsv,
         ("GET", "/api/files") => Route::Files,
         ("GET", "/api/storage") => Route::Storage,
+        ("GET", "/api/stats") => Route::Stats,
+        ("GET", "/api/failed") => Route::Failed,
         ("GET", "/api/listen") => Route::Listen,
         ("GET", "/api/audio") => Route::Audio(query_value(&query, "f").unwrap_or_default()),
         ("GET", "/api/position") => Route::Positions,
@@ -459,6 +464,7 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("POST", "/api/refresh") => Route::Refresh,
         ("POST", "/api/grab") => Route::Grab(body(raw)?),
         ("POST", "/api/grab-new") => Route::GrabNew,
+        ("POST", "/api/retry-failed") => Route::RetryFailed,
         ("POST", "/api/glue") => Route::Glue(body(raw)?),
         ("POST", "/api/bookmarks") => Route::Bookmarks,
         ("POST", "/api/marks") => Route::Mark(body(raw)?),

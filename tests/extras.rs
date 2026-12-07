@@ -22,6 +22,12 @@ fn temp() -> PathBuf {
     std::env::temp_dir().join(format!("bookworm-arr-extras-{}", std::process::id()))
 }
 
+/// The app runs one job at a time; tests that start or claim one take turns.
+fn one_job() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn app() -> &'static Arc<App> {
     static APP: OnceLock<Arc<App>> = OnceLock::new();
     APP.get_or_init(|| {
@@ -138,6 +144,7 @@ fn audible_dir() -> PathBuf {
 
 #[test]
 fn signing_out_is_for_a_logged_in_browser_and_keeps_a_backup() {
+    let _one = one_job();
     let _turn = audible_folder();
     for path in ["/api/accounts/sign-out", "/api/accounts/drop-plain"] {
         assert_eq!(call("POST", path, "", None, true).status, 401, "{path}");
@@ -164,7 +171,7 @@ fn signing_out_is_for_a_logged_in_browser_and_keeps_a_backup() {
     );
 
     let resp = browser("POST", "/api/accounts/sign-out", "", true);
-    assert_eq!(resp.status, 200);
+    assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
     let backup = PathBuf::from(json(&resp)["backup"].as_str().unwrap());
     assert!(backup.join("bookworm-sign-in.sealed").exists());
     assert!(backup.starts_with(temp().join("config")));
@@ -270,6 +277,7 @@ fn second_copy_stays_inside_the_copies_volume() {
 
 #[test]
 fn storage_cleanup_deletes_only_freed_downloads_and_needs_a_browser() {
+    let _one = one_job();
     app();
     let downloads = temp().join("downloads");
     fs::create_dir_all(&downloads).unwrap();
@@ -292,16 +300,28 @@ fn storage_cleanup_deletes_only_freed_downloads_and_needs_a_browser() {
 
     assert_eq!(call("POST", "/api/storage/clean", "{}", Some(KEY), true).status, 403);
     assert_eq!(browser("POST", "/api/storage/clean", "{}", true).status, 200);
-    for _ in 0..50 {
-        if !freed.exists() {
+    // Wait for the job to finish, so it doesn't hold the one job slot from the other tests.
+    for _ in 0..100 {
+        if json(&call("GET", "/api/status", "", Some(KEY), false))["busy"] == serde_json::Value::Null {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(
         !freed.exists() && !voucher.exists() && !part.exists(),
         "freed download, voucher and .part deleted"
     );
     assert!(locked.exists(), "a book not freed yet keeps its download");
+}
+
+#[test]
+fn stats_and_failed_lists_need_a_login() {
+    app();
+    for path in ["/api/stats", "/api/failed"] {
+        assert_eq!(call("GET", path, "", None, false).status, 401, "{path}");
+    }
+    let s = json(&call("GET", "/api/stats", "", Some(KEY), false));
+    assert!(s["books"].is_u64() && s["podcasts"]["episodes"].is_u64(), "{s}");
+    let f = json(&call("GET", "/api/failed", "", Some(KEY), false));
+    assert!(f["failed"].is_array(), "{f}");
 }

@@ -105,28 +105,36 @@ fn walk(root: &Path, dir: &Path, depth: usize, books: &mut Vec<Value>) {
         .filter(|(p, t)| t.is_file() && mime(p).is_some())
         .map(|(p, _)| p)
         .collect();
-    let book = |folder: &Path, id: &Path, title: String, files: &[&PathBuf]| {
+    // A folder's metadata.opf names one book, so its ASIN goes only with a folder of one book.
+    let book = |folder: &Path, id: &Path, title: String, files: &[&PathBuf], asin: Option<String>| {
         let first = relative(root, folder);
         let author = first.split('/').next().filter(|a| *a != title && !a.is_empty());
         json!({
             "id": relative(root, id),
             "title": title,
             "author": author.unwrap_or_default(),
-            "asin": bookworm_breakout::read_asin(folder),
+            "asin": asin,
             "files": files.iter().map(|f| json!({"path": relative(root, f), "name": name(f)})).collect::<Vec<_>>(),
         })
     };
     let parent = dir.parent().unwrap_or(root);
     if name(dir).starts_with("chapters-") && !files.is_empty() && dir != root {
-        books.push(book(parent, dir, name(parent), &files));
+        books.push(book(
+            parent,
+            dir,
+            name(parent),
+            &files,
+            bookworm_breakout::read_asin(parent),
+        ));
         return;
     }
+    let asin = (files.len() == 1).then(|| bookworm_breakout::read_asin(dir)).flatten();
     for file in files {
         if books.len() >= MAX_BOOKS {
             return;
         }
         let title = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        books.push(book(dir, file, title, &[file]));
+        books.push(book(dir, file, title, &[file], asin.clone()));
     }
     if depth > 0 {
         for (sub, _) in entries.iter().filter(|(_, t)| t.is_dir()) {
