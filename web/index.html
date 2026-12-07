@@ -149,11 +149,13 @@
       <div id="sign-in-steps" hidden>
         <ol>
           <li>Open <a id="amazon-link" href="#" target="_blank" rel="noopener noreferrer">Amazon's sign-in page</a> and sign in.</li>
-          <li>You'll land on an error page. That's expected: the page is meant for the Audible app.</li>
-          <li>Copy that page's whole address and paste it here.</li>
+          <li>Amazon then shows an error page: that's normal. The page is meant for the Audible app.</li>
+          <li>Copy that page's whole address and come back here.</li>
         </ol>
+        <p id="paste-hint" class="muted small" hidden>The browser didn't let Bookworm read the clipboard. Paste the address into the box instead.</p>
         <input id="landing" type="password" autocomplete="off" placeholder="https://www.amazon.../ap/maplanding?...">
         <div class="row">
+          <button id="paste-finish" class="primary" hidden>Paste and finish</button>
           <button id="finish-sign-in" class="primary">Done, let me in</button>
           <button id="never-mind" class="ghost">Never mind</button>
         </div>
