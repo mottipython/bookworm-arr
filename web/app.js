@@ -193,9 +193,9 @@ async function loadWeek() {
   if (!w || !w.days.some((d) => d > 0)) { box.hidden = true; return; }
   const most = Math.max(...w.days);
   const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const today = new Date().getDay();
+  // The server's day numbers count from 1970-01-01, a Thursday; its clock decides what "today" is.
   $("week-days").replaceChildren(...w.days.map((seconds, i) => {
-    const day = i === 6 ? "Today" : names[(today + i + 1) % 7];
+    const day = i === 6 ? "Today" : names[(w.today - 6 + i + 4) % 7];
     const bar = el("div", { title: `${day}: ${Math.round(seconds / 60)} min` }, el("span", { textContent: day }));
     bar.style.height = `${Math.round((seconds / most) * 100)}%`;
     return bar;
@@ -426,7 +426,7 @@ $("edit").addEventListener("close", guarded(async () => {
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const audio = $("audio");
-const player = { book: null, file: 0, spots: {}, loading: false, sync: false, synced: 0 };
+const player = { book: null, file: 0, fileOf: null, spots: {}, loading: false, sync: false, synced: 0 };
 const SYNC_EVERY = 120000;
 
 function clock(seconds) {
@@ -495,6 +495,9 @@ function pushAudible() {
 }
 
 function playFile(index, at = 0, autoplay = true) {
+  // Moving on within a book: keep where the last file got to, so the diary counts its end.
+  if (player.book && player.fileOf === player.book.id) saveSpot();
+  player.fileOf = player.book && player.book.id;
   player.file = index;
   player.loading = true;
   audio.src = "api/audio?f=" + encodeURIComponent(player.book.files[index].path);

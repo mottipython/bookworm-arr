@@ -408,4 +408,8 @@ fn listening_in_the_browser_fills_the_diary() {
     assert_eq!(week["days"][6], 0.5, "{week}");
     assert_eq!(week["top"]["asin"], ASIN);
     assert_eq!(week["streak"], 1);
+    assert!(
+        week["today"].as_u64().unwrap() > 20_000,
+        "the server's day number labels the bars"
+    );
 }

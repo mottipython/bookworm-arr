@@ -546,7 +546,8 @@ impl App {
                 .map(|b| b.meta.title.clone());
             json!({"asin": asin, "title": title.unwrap_or_else(|| asin.clone()), "seconds": seconds})
         });
-        Resp::ok(json!({"days": week.days, "streak": week.streak, "top": top}))
+        let today = shelf::diary::today();
+        Resp::ok(json!({"days": week.days, "streak": week.streak, "top": top, "today": today}))
     }
 
     fn verify(&self) {
@@ -566,7 +567,8 @@ impl App {
             .iter()
             .map(|p| {
                 json!({
-                    "folder": p.folder.strip_prefix(&output).unwrap_or(&p.folder),
+                    // The audiobooks folder itself shows as ".".
+                    "folder": Path::new(".").join(p.folder.strip_prefix(&output).unwrap_or(&p.folder)),
                     "asin": p.asin, "book": p.book, "title": title(&p.book),
                     "trouble": p.trouble.describe(),
                 })
