@@ -415,3 +415,44 @@ fn listening_in_the_browser_fills_the_diary() {
         "the server's day number labels the bars"
     );
 }
+
+#[test]
+fn a_forgotten_password_is_reset_and_the_rest_kept() {
+    let _turn = one_job();
+    app();
+    let new = bookworm_arr::config::reset_password().unwrap();
+    assert_eq!(new.len(), 16);
+    let file = ServerFile::load();
+    assert!(file.password.as_ref().unwrap().verify(&new));
+    assert_eq!(file.api_key, KEY, "the API key stays");
+    let path = std::env::var("BOOKWORM_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap()
+        .join("server.json");
+    let good = fs::read_to_string(&path).unwrap();
+    fs::write(&path, "{ not json").unwrap();
+    assert!(
+        bookworm_arr::config::reset_password().is_err(),
+        "an unreadable file is left alone"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+    fs::write(&path, good).unwrap();
+}
+
+#[test]
+fn a_wrong_paste_keeps_the_sign_in_going() {
+    let _turn = one_job();
+    let _audible = audible_folder();
+    let start = browser("POST", "/api/signin/start", r#"{"country":"us"}"#, true);
+    assert_eq!(start.status, 200);
+    let finish = |address: &str| {
+        let body = serde_json::json!({ "address": address }).to_string();
+        browser("POST", "/api/signin/finish", &body, true).status
+    };
+    assert_eq!(finish("https://example.com/not-it"), 400);
+    assert_eq!(
+        finish("still not it"),
+        400,
+        "the sign-in in progress is still there, not 409 'start first'"
+    );
+}

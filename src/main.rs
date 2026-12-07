@@ -107,7 +107,26 @@ fn health(env: &config::Env) -> ExitCode {
     }
 }
 
+/// `--reset-password`: for `docker exec`, then a restart. The new password is printed once.
+fn reset_password() -> ExitCode {
+    match config::reset_password() {
+        Ok(password) => {
+            println!("New password: {password}");
+            println!("Restart the container to use it (docker restart bookworm), log in, then pick your own");
+            println!("under Gear up, Keys to the cage. Everyone logged in is logged out by the restart.");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Couldn't reset the password: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    if std::env::args().any(|a| a == "--reset-password") {
+        return reset_password();
+    }
     let env = match config::Env::from_env() {
         Ok(env) => env,
         Err(e) => {

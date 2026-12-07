@@ -426,7 +426,10 @@ $("edit").addEventListener("close", guarded(async () => {
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const audio = $("audio");
-const player = { book: null, file: 0, fileOf: null, spots: {}, loading: false, sync: false, synced: 0 };
+const player = { book: null, books: [], file: 0, fileOf: null, spots: {}, loading: false, sync: false, synced: 0 };
+const DEFAULT_SPEED = "bookworm-speed";
+const FADE = 10;
+const sleep = { end: 0, chapter: false };
 const SYNC_EVERY = 120000;
 
 function clock(seconds) {
@@ -439,6 +442,7 @@ async function loadListen() {
   if (!got) return;
   const [data, spots] = got;
   player.spots = spots;
+  player.books = data.books;
   $("listen-books").replaceChildren(...data.books.map((b) => {
     const spot = spots[b.id];
     const detail = [
@@ -453,13 +457,15 @@ async function loadListen() {
   if (!data.books.length) $("listen-books").append(el("li", { class: "muted", textContent: "No freed books yet. Bust some out first." }));
 }
 
-function openBook(b) {
+function openBook(b, autoplay = false) {
   saveSpot();
   pushAudible();
   player.book = b;
   const spot = player.spots[b.id];
+  // Each book keeps its own speed; a book never played starts at the last speed picked.
+  $("speed").value = String((spot && spot.speed) || localStorage.getItem(DEFAULT_SPEED) || "1");
   const file = spot ? Math.min(spot.file, b.files.length - 1) : 0;
-  playFile(file, spot ? spot.seconds : 0, false);
+  playFile(file, spot ? spot.seconds : 0, autoplay);
   for (const id of ["back", "play", "ahead"]) $(id).disabled = false;
   checkAudible(b, spot ? spot.seconds : 0);
 }
@@ -510,6 +516,7 @@ function playFile(index, at = 0, autoplay = true) {
   };
   setSpeed();
   drawNow();
+  drawSession();
 }
 
 function drawNow() {
@@ -518,6 +525,8 @@ function drawNow() {
   $("now-title").textContent = b.title;
   $("now-detail").textContent = [b.author, split ? `Chapter ${player.file + 1} of ${b.files.length}` : ""].filter(Boolean).join(" · ");
   $("prev-file").hidden = $("next-file").hidden = !split;
+  $("sleep-chapter").hidden = !split;
+  if (!split && sleep.chapter) setSleep("");
   $("prev-file").disabled = player.file === 0;
   $("next-file").disabled = player.file === b.files.length - 1;
   $("chapters").replaceChildren(...(split ? b.files : []).map((f, i) => el("li", {},
@@ -527,7 +536,7 @@ function drawNow() {
 function saveSpot() {
   const b = player.book;
   if (!b || player.loading || !Number.isFinite(audio.currentTime)) return;
-  const spot = { book: b.id, file: player.file, seconds: Math.floor(audio.currentTime * 10) / 10 };
+  const spot = { book: b.id, file: player.file, seconds: Math.floor(audio.currentTime * 10) / 10, speed: Number($("speed").value) };
   player.spots[b.id] = spot;
   api("position", spot, "PUT").catch(() => {});
 }
@@ -537,11 +546,67 @@ function setSpeed() {
 }
 
 SPEEDS.forEach((s) => $("speed").append(el("option", { value: s, textContent: s + "×" })));
-$("speed").value = localStorage.getItem("bookworm-speed") || "1";
+$("speed").value = localStorage.getItem(DEFAULT_SPEED) || "1";
 $("speed").addEventListener("change", () => {
-  localStorage.setItem("bookworm-speed", $("speed").value);
+  localStorage.setItem(DEFAULT_SPEED, $("speed").value);
   setSpeed();
+  saveSpot();
 });
+
+// Lock screen, headset and keyboard media keys.
+function drawSession() {
+  const b = player.book;
+  if (typeof navigator === "undefined" || !navigator.mediaSession || typeof MediaMetadata === "undefined" || !b) return;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: b.title,
+    artist: b.author,
+    album: b.files.length > 1 ? `Chapter ${player.file + 1} of ${b.files.length}` : "",
+    artwork: b.asin ? [{ src: new URL("api/cover/" + encodeURIComponent(b.asin), location.href).href }] : [],
+  });
+}
+
+if (typeof navigator !== "undefined" && navigator.mediaSession) {
+  const actions = {
+    play: () => audio.play().catch(oops),
+    pause: () => audio.pause(),
+    seekbackward: () => nudge(-30)(),
+    seekforward: () => nudge(30)(),
+    seekto: (d) => { audio.currentTime = d.seekTime; },
+    previoustrack: () => { if (player.book && player.file > 0) playFile(player.file - 1); },
+    nexttrack: () => { if (player.book && player.file < player.book.files.length - 1) playFile(player.file + 1); },
+  };
+  for (const [action, run] of Object.entries(actions)) {
+    try { navigator.mediaSession.setActionHandler(action, run); } catch (e) { /* not on this browser */ }
+  }
+}
+
+// Sleep timer: minutes from when it is set, or the end of the chapter, fading out over the last 10 s.
+function setSleep(value) {
+  $("sleep").value = value;
+  sleep.chapter = value === "chapter";
+  sleep.end = value && !sleep.chapter ? Date.now() + Number(value) * 60000 : 0;
+  audio.volume = 1;
+  $("sleep-left").textContent = "";
+}
+
+function sleepLeft() {
+  if (sleep.chapter) return (audio.duration - audio.currentTime) / (audio.playbackRate || 1);
+  return sleep.end ? (sleep.end - Date.now()) / 1000 : Infinity;
+}
+
+$("sleep").addEventListener("change", () => setSleep($("sleep").value));
+setInterval(() => {
+  if (!sleep.end && !sleep.chapter) return;
+  const left = sleepLeft();
+  if (!Number.isFinite(left)) return;
+  if (left <= 0) {
+    audio.pause();
+    setSleep("");
+    return;
+  }
+  if (!audio.paused) audio.volume = Math.min(1, left / FADE);
+  $("sleep-left").textContent = clock(left) + " left";
+}, 500);
 
 const nudge = (seconds) => () => {
   audio.currentTime = Math.min(Math.max(0, audio.currentTime + seconds), audio.duration || 0);
@@ -559,8 +624,18 @@ audio.addEventListener("pause", () => {
   pushAudible();
 });
 audio.addEventListener("ended", () => {
-  if (player.file < player.book.files.length - 1) playFile(player.file + 1);
+  if (sleep.chapter) return setSleep("");
+  if (player.file < player.book.files.length - 1) return playFile(player.file + 1);
+  // A book in parts goes on to its next part.
+  const next = player.book.next && player.books.find((b) => b.id === player.book.next);
+  if (next) {
+    // A part not started yet starts at the top, at this part's speed; one started keeps its own.
+    if (!player.spots[next.id]) player.spots[next.id] = { book: next.id, file: 0, seconds: 0, speed: Number($("speed").value) };
+    openBook(next, true);
+  }
 });
+// Saved straight after a seek, so listening again from an earlier spot counts in the diary.
+audio.addEventListener("seeked", () => { if (!player.loading) saveSpot(); });
 audio.addEventListener("error", () => { if (player.book) oops(new Error("The player choked on that file.")); });
 setInterval(() => { if (!audio.paused) saveSpot(); }, 15000);
 setInterval(() => { if (!audio.paused) pushAudible(); }, SYNC_EVERY);
@@ -681,7 +756,7 @@ async function loadSettings() {
     select.replaceChildren(el("option", { value: s.abs_library, textContent: s.abs_library || "(none)" }));
   }
   select.value = s.abs_library;
-  $("bookmarks-link").hidden = !s.has_bookmarks;
+  $("bookmarks-link").hidden = $("notes-link").hidden = !s.has_bookmarks;
 }
 
 async function loadVersion() {

@@ -106,6 +106,15 @@
         <button id="play" class="primary" disabled>Play</button>
         <button id="ahead" class="ghost" disabled>30 s &raquo;</button>
         <label>Speed <select id="speed"></select></label>
+        <label>Sleep <select id="sleep">
+          <option value="">Off</option>
+          <option value="15">15 min</option>
+          <option value="30">30 min</option>
+          <option value="45">45 min</option>
+          <option value="60">1 hour</option>
+          <option value="chapter" id="sleep-chapter">End of chapter</option>
+        </select></label>
+        <span id="sleep-left" class="muted small"></span>
         <span class="spacer"></span>
         <button id="prev-file" class="ghost" hidden>Previous chapter</button>
         <button id="next-file" class="ghost" hidden>Next chapter</button>
@@ -231,6 +240,7 @@
       <div class="row">
         <button id="collect-bookmarks" class="ghost">Collect bookmarks and clips</button>
         <a id="bookmarks-link" class="button ghost" href="api/bookmarks.csv" download hidden>Download bookmarks</a>
+        <a id="notes-link" class="button ghost" href="api/notes.md" download hidden>Download notes (Markdown)</a>
       </div>
     </div>
 

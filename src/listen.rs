@@ -143,6 +143,28 @@ fn walk(root: &Path, dir: &Path, depth: usize, books: &mut Vec<Value>) {
     }
 }
 
+/// Sets `next` on each book in parts to the player's book holding the following part, by the
+/// part ASINs in each folder's metadata.opf and the order of `parts` (each book's part ASINs).
+pub fn link_parts(books: &mut [Value], parts: &[Vec<String>]) {
+    let ids: BTreeMap<String, String> = books
+        .iter()
+        .filter_map(|b| Some((b["asin"].as_str()?.to_owned(), b["id"].as_str()?.to_owned())))
+        .collect();
+    let mut next = BTreeMap::new();
+    for list in parts {
+        // A part not freed yet is skipped, so part 1 goes on to part 3.
+        let here: Vec<&String> = list.iter().filter_map(|asin| ids.get(asin)).collect();
+        for pair in here.windows(2) {
+            next.insert(pair[0].clone(), pair[1].clone());
+        }
+    }
+    for book in books {
+        if let Some(to) = book["id"].as_str().and_then(|id| next.get(id)) {
+            book["next"] = json!(to);
+        }
+    }
+}
+
 /// The ASIN of the player's book `id`: from its folder's metadata.opf, and only when that folder
 /// holds one book, as one opf can't say which of several files it means.
 pub fn asin_for(root: &Path, id: &str) -> Option<String> {
@@ -168,6 +190,8 @@ pub struct Spot {
     pub file: usize,
     pub seconds: f64,
     pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
 }
 
 /// `listen.json` in the config folder, keyed by book id.
@@ -204,7 +228,8 @@ impl Spots {
         json!(*self.map.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    pub fn save(&self, book: &str, file: usize, seconds: f64) -> Result<()> {
+    /// Keeps the book's speed when `speed` is `None`.
+    pub fn save(&self, book: &str, file: usize, seconds: f64, speed: Option<f64>) -> Result<()> {
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
         if !map.contains_key(book)
             && map.len() >= MAX_SPOTS
@@ -213,7 +238,16 @@ impl Spots {
             map.remove(&oldest);
         }
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        map.insert(book.to_owned(), Spot { file, seconds, at });
+        let speed = speed.or_else(|| map.get(book).and_then(|s| s.speed));
+        map.insert(
+            book.to_owned(),
+            Spot {
+                file,
+                seconds,
+                at,
+                speed,
+            },
+        );
         let text = serde_json::to_string(&*map).map_err(|e| e.to_string())?;
         config::write_private(&self.path, text.as_bytes())
     }
@@ -250,6 +284,36 @@ mod tests {
         }
         assert_eq!(range(Some("bytes=0-"), 0), Span::Unsatisfiable);
         assert_eq!(range(Some("bytes=0-"), 1 << 40), Span::Part(0, MAX_PART - 1));
+    }
+
+    #[test]
+    fn parts_follow_on_by_asin() {
+        let book = |id: &str, asin: Option<&str>| json!({"id": id, "asin": asin});
+        let mut books = vec![
+            book("A/Seveneves Part 2/x.m4b", Some("P2")),
+            book("A/Seveneves Part 1/x.m4b", Some("P1")),
+            book("A/Seveneves Part 3/x.m4b", Some("P3")),
+            book("A/Loose.m4b", None),
+        ];
+        link_parts(&mut books, &[vec!["P1".into(), "P2".into(), "P3".into()]]);
+        assert_eq!(books[1]["next"], "A/Seveneves Part 2/x.m4b");
+        assert_eq!(books[0]["next"], "A/Seveneves Part 3/x.m4b");
+        assert!(books[2].get("next").is_none(), "the last part ends the book");
+        assert!(books[3].get("next").is_none());
+
+        let mut gap = vec![book("P1", Some("P1")), book("P3", Some("P3"))];
+        link_parts(&mut gap, &[vec!["P1".into(), "P2".into(), "P3".into()]]);
+        assert_eq!(gap[0]["next"], "P3", "a part not freed is skipped");
+    }
+
+    #[test]
+    fn a_spot_keeps_its_speed() {
+        let path = std::env::temp_dir().join(format!("bookworm-spots-{}.json", std::process::id()));
+        let spots = Spots::at(path.clone());
+        spots.save("b", 0, 10.0, Some(1.5)).unwrap();
+        spots.save("b", 0, 20.0, None).unwrap();
+        assert_eq!(Spots::at(path.clone()).all()["b"]["speed"], 1.5);
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]

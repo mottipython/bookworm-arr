@@ -57,7 +57,8 @@ pub struct App {
     pub jobs: Jobs,
     books: Mutex<Vec<Book>>,
     pending: Mutex<Option<(audible::Pending, bool)>>,
-    bookmarks: Mutex<Option<String>>,
+    /// The last collection: the spreadsheet and the Markdown.
+    bookmarks: Mutex<Option<(String, String)>>,
     /// The last self-check, for the status bar.
     pub check: Mutex<Value>,
     pub wake: Mutex<Option<Sender<Wake>>>,
@@ -250,8 +251,12 @@ impl App {
             Route::Glue(g) => self.glue(&g.files, &g.name),
             Route::Bookmarks => self.start("Collecting bookmarks", |app| app.collect_bookmarks()),
             Route::BookmarksCsv => match lock(&self.bookmarks).clone() {
-                Some(csv) => Resp::download("text/csv; charset=utf-8", "my-bookmarks.csv", csv),
+                Some((csv, _)) => Resp::download("text/csv; charset=utf-8", "my-bookmarks.csv", csv),
                 None => Resp::error(404, "No bookmarks collected yet. Collect them first."),
+            },
+            Route::NotesMd => match lock(&self.bookmarks).clone() {
+                Some((_, md)) => Resp::download("text/markdown; charset=utf-8", "my-notes.md", md),
+                None => Resp::error(404, "No notes collected yet. Collect them first."),
             },
             Route::Export { html } => self.export(html),
             Route::Mark(m) => self.mark(m),
@@ -290,10 +295,20 @@ impl App {
                 app.jobs.say(line);
             }),
             Route::CleanStorage => self.start("Clearing out the cage", |app| app.clean_storage()),
-            Route::Listen => Resp::ok(json!({"books": listen::library(&self.output())})),
+            Route::Listen => {
+                let mut books = listen::library(&self.output());
+                let parts: Vec<Vec<String>> = self
+                    .known_books()
+                    .into_iter()
+                    .filter(|b| b.parts.len() > 1)
+                    .map(|b| b.parts)
+                    .collect();
+                listen::link_parts(&mut books, &parts);
+                Resp::ok(json!({"books": books}))
+            }
             Route::Audio(path) => self.audio(&path, who.range.as_deref()),
             Route::Positions => Resp::ok(self.spots.all()),
-            Route::SavePosition(p) => match self.spots.save(&p.book, p.file, p.seconds) {
+            Route::SavePosition(p) => match self.spots.save(&p.book, p.file, p.seconds, p.speed) {
                 Ok(()) => {
                     self.note_heard(&p.book, p.file, p.seconds);
                     Resp::ok(json!({"ok": true}))
@@ -472,6 +487,27 @@ impl App {
         self.grab_now(&picked, true).summary(picked.len())
     }
 
+    /// A line for each numbered book new in your series since the last round. The catalog is
+    /// asked at most weekly per series; a series seen for the first time only notes its books.
+    /// A failed look goes to the log only, never to the alert.
+    pub fn series_news(&self) -> Vec<String> {
+        if audible::accounts().is_empty() {
+            return Vec::new();
+        }
+        let books: Vec<Book> = lock(&self.books).clone();
+        match shelf::gaps::news(&books) {
+            Ok(news) => news
+                .iter()
+                .map(|n| format!("New in {}: {}, {} ({})", n.series, n.number, n.title, n.asin))
+                .collect(),
+            Err(e) => {
+                self.jobs
+                    .say(format!("Couldn't look for new books in your series: {}", tidy(&e)));
+                Vec::new()
+            }
+        }
+    }
+
     /// Grabs the books that failed last time and haven't been freed since.
     fn retry_failed(&self) -> String {
         if audible::accounts().is_empty() {
@@ -587,7 +623,7 @@ impl App {
         if books.is_empty() {
             return self.jobs.say("Look at your shelf first, then look for gaps.");
         }
-        let found = audible::Client::stored().and_then(|client| shelf::gaps::find(&client, &books));
+        let found = shelf::gaps::find(&books);
         match found {
             Ok(gaps) => {
                 self.jobs.say(format!("{} series with books missing.", gaps.len()));
@@ -826,12 +862,14 @@ impl App {
         if books.is_empty() {
             return self.jobs.say("Look at your shelf first, then collect the bookmarks.");
         }
-        match shelf::bookmarks(&self.jobs, &books.iter().collect::<Vec<_>>()) {
-            Some(rows) => {
-                *lock(&self.bookmarks) = Some(export::bookmarks_csv(&rows));
+        match shelf::notes::collect(&self.jobs, &books.iter().collect::<Vec<_>>()) {
+            Some(found) => {
+                let rows = shelf::notes::csv_rows(&found);
+                *lock(&self.bookmarks) = Some((export::bookmarks_csv(&rows), shelf::notes::markdown_all(&found)));
                 self.jobs.say(format!(
-                    "Collected {} bookmarks and clips. Download them from Gear up.",
-                    rows.len()
+                    "Collected {} bookmarks and clips from {} books. Download them from Gear up.",
+                    rows.len(),
+                    found.len()
                 ));
             }
             None => self.jobs.say("Chickened out of the bookmark export."),
@@ -946,6 +984,10 @@ impl App {
     }
 
     fn sign_in_finish(self: &Arc<Self>, address: String) -> Resp {
+        // A wrong paste is refused before the sign-in in progress is used up, so it can be pasted again.
+        if let Err(e) = audible::code_from(address.trim()) {
+            return Resp::error(400, tidy(&e));
+        }
         let Some((pending, adding)) = lock(&self.pending).take() else {
             return Resp::error(409, "Start the sign-in first.");
         };
@@ -1031,10 +1073,21 @@ impl App {
         }
     }
 
+    /// The shelf as last looked at, or before the first look since start, the cached listing.
+    fn known_books(&self) -> Vec<Book> {
+        let books = lock(&self.books).clone();
+        if books.is_empty() { shelf::cached_books() } else { books }
+    }
+
     fn cover(&self, asin: &str) -> Resp {
         let file = platform::cache_dir().join("covers").join(clean(asin));
         let bytes = fs::read(&file).ok().or_else(|| {
-            let url = lock(&self.books).iter().find(|b| b.asin == asin)?.cover_url.clone();
+            // A part has its book's cover.
+            let url = self
+                .known_books()
+                .into_iter()
+                .find(|b| b.asin == asin || b.parts.iter().any(|p| p == asin))?
+                .cover_url;
             let bytes = fetch_cover(&url)?;
             let _ = fs::create_dir_all(file.parent()?);
             let _ = fs::write(&file, &bytes);
