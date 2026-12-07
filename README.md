@@ -15,7 +15,8 @@ Audiobookshelf to come and look. It works from a phone, too.
 > out over the last ten seconds. Listening again from an earlier spot now counts in the diary. **Collect bookmarks**
 > also gives **your notes as Markdown**, one section per book with Audible's notes and clips. The watcher tells your
 > ntfy topic when a **new numbered book comes out in a series you own** (a series it sees for the first time only
-> notes what is already out). New API call: `GET /api/notes.md`; `PUT /api/position` takes an optional `speed`.
+> notes what is already out). Forgot the password? `bookworm-arr --reset-password` ([below](#forgot-the-password)).
+> New API call: `GET /api/notes.md`; `PUT /api/position` takes an optional `speed`.
 >
 > **New in 1.5:** **This week in books** (minutes a day, your streak and top book; listening in the browser counts),
 > **Check my freed books** (unreadable, cut short, no cover, not on your accounts, one ASIN in two folders), **Series
@@ -87,6 +88,17 @@ A fuller example with Audiobookshelf beside it is in [docker-compose.example.yml
 4. **Shelf**: **Show me my books!**, tick a few, **Bust 'em all out!**
 5. **Gear up**: point Audiobookshelf at `http://audiobookshelf:80` with an API token from Audiobookshelf
    (Settings, Users, your user), **Find libraries**, pick one, save. Switch on the watcher if you like.
+
+## Forgot the password?
+
+```bash
+docker exec bookworm bookworm-arr --reset-password
+docker restart bookworm
+```
+
+The first line prints a new random password once; the restart puts it to work and logs everyone out. Log in with it and
+pick your own under **Gear up**, **Keys to the cage**. The API key, alert topic, hooks, Audible sign-in and settings all
+stay. (Use your container's name if it isn't `bookworm`.)
 
 ## Settings from the environment
 

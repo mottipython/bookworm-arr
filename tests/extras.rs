@@ -415,3 +415,26 @@ fn listening_in_the_browser_fills_the_diary() {
         "the server's day number labels the bars"
     );
 }
+
+#[test]
+fn a_forgotten_password_is_reset_and_the_rest_kept() {
+    let _turn = one_job();
+    app();
+    let new = bookworm_arr::config::reset_password().unwrap();
+    assert_eq!(new.len(), 16);
+    let file = ServerFile::load();
+    assert!(file.password.as_ref().unwrap().verify(&new));
+    assert_eq!(file.api_key, KEY, "the API key stays");
+    let path = std::env::var("BOOKWORM_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap()
+        .join("server.json");
+    let good = fs::read_to_string(&path).unwrap();
+    fs::write(&path, "{ not json").unwrap();
+    assert!(
+        bookworm_arr::config::reset_password().is_err(),
+        "an unreadable file is left alone"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+    fs::write(&path, good).unwrap();
+}

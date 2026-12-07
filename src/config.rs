@@ -132,6 +132,23 @@ impl ServerFile {
     }
 }
 
+/// For a forgotten password: sets a new random one and returns it, keeping the API key, alert
+/// topic and hooks. Refuses a server.json it can't read, rather than replace it with a blank one.
+/// The running server reads the file at start, so it takes a restart.
+pub fn reset_password() -> Result<String> {
+    let path = server_file();
+    let mut file = match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str::<ServerFile>(&text)
+            .map_err(|e| format!("{} can't be read ({e}); not touching it", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => ServerFile::default(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let password = crate::auth::random_hex(8);
+    file.password = Some(Hash::new(&password, crate::auth::ITERATIONS));
+    file.save()?;
+    Ok(password)
+}
+
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
