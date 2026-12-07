@@ -256,6 +256,8 @@ fn hooks_need_login_and_csrf_and_never_show_secrets() {
 
 #[test]
 fn second_copy_stays_inside_the_copies_volume() {
+    // A restore rewrites settings.json, so this takes turns with it.
+    let _one = one_job();
     let s = json(&browser("GET", "/api/settings", "", false));
     let save = |copy_to: &str| {
         let body = serde_json::json!({
