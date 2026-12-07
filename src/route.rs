@@ -5,6 +5,8 @@ use bookworm_breakout::audible;
 use serde::{Deserialize, de::DeserializeOwned};
 
 pub const MAX_BODY: usize = 64 * 1024;
+/// A backup carries the diary, marks and spots, so it may be bigger than any other request.
+pub const MAX_RESTORE: usize = 8 << 20;
 const MAX_TEXT: usize = 1024;
 
 #[derive(Deserialize, Debug)]
@@ -126,6 +128,14 @@ pub struct Position {
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
+pub struct Claim {
+    /// A folder under the audiobooks folder.
+    pub folder: String,
+    pub asin: String,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct AudibleSpot {
     pub asin: String,
     pub seconds: f64,
@@ -186,6 +196,23 @@ pub enum Route {
     /// Space the locked downloads and leftover `.part` files take.
     Storage,
     Stats,
+    /// The last seven days from the listening diary.
+    Week,
+    /// Checks every freed book on disk, as a job.
+    Verify,
+    /// The last check's findings.
+    Verified,
+    /// Asks the catalog for series gaps, as a job.
+    FindGaps,
+    /// The last gaps found.
+    Gaps,
+    /// Freed folders with no ASIN, and the books they might be.
+    Unclaimed,
+    Claim(Claim),
+    /// Settings, marks, ledgers, the diary and the player's spots as one download.
+    Backup,
+    /// A backup's text.
+    Restore(String),
     Failed,
     RetryFailed,
     /// Deletes the locked downloads of freed books and the leftover `.part` files.
@@ -385,6 +412,10 @@ fn validate(route: &Route) -> Result<(), Refusal> {
             }
         }
         Route::AudiblePosition(a) => asin(a)?,
+        Route::Claim(c) => {
+            short(&c.folder, "The folder")?;
+            asin(&c.asin)?;
+        }
         Route::PushPosition(p) => {
             asin(&p.asin)?;
             if !(0.0..1e7).contains(&p.seconds) {
@@ -394,6 +425,14 @@ fn validate(route: &Route) -> Result<(), Refusal> {
         _ => {}
     }
     Ok(())
+}
+
+/// The most a request to `url` may send: a restore may send a backup, anything else little.
+pub fn max_body(base: &str, url: &str) -> usize {
+    match split(base, url) {
+        Some((path, _)) if path == "/api/restore" => MAX_RESTORE,
+        _ => MAX_BODY,
+    }
 }
 
 /// Strips the base and the query: `/bookworm/api/books?x` gives `("/api/books", "x")`.
@@ -409,7 +448,7 @@ pub fn split(base: &str, url: &str) -> Option<(String, String)> {
 pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, Refusal> {
     let not_found = || refuse(404, "Nothing here but dust bunnies.");
     let (path, query) = split(base, url).ok_or_else(not_found)?;
-    if raw.len() > MAX_BODY {
+    if raw.len() > max_body(base, url) {
         return Err(refuse(413, "That's more than a bookworm can chew"));
     }
     let number = |key: &str| {
@@ -439,6 +478,11 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("GET", "/api/storage") => Route::Storage,
         ("GET", "/api/stats") => Route::Stats,
         ("GET", "/api/failed") => Route::Failed,
+        ("GET", "/api/week") => Route::Week,
+        ("GET", "/api/verify") => Route::Verified,
+        ("GET", "/api/gaps") => Route::Gaps,
+        ("GET", "/api/unclaimed") => Route::Unclaimed,
+        ("GET", "/api/backup") => Route::Backup,
         ("GET", "/api/listen") => Route::Listen,
         ("GET", "/api/audio") => Route::Audio(query_value(&query, "f").unwrap_or_default()),
         ("GET", "/api/position") => Route::Positions,
@@ -465,6 +509,12 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("POST", "/api/grab") => Route::Grab(body(raw)?),
         ("POST", "/api/grab-new") => Route::GrabNew,
         ("POST", "/api/retry-failed") => Route::RetryFailed,
+        ("POST", "/api/verify") => Route::Verify,
+        ("POST", "/api/gaps") => Route::FindGaps,
+        ("POST", "/api/claim") => Route::Claim(body(raw)?),
+        ("POST", "/api/restore") => Route::Restore(
+            String::from_utf8(raw.to_vec()).map_err(|_| refuse(400, "That isn't a Bookworm Breakout backup"))?,
+        ),
         ("POST", "/api/glue") => Route::Glue(body(raw)?),
         ("POST", "/api/bookmarks") => Route::Bookmarks,
         ("POST", "/api/marks") => Route::Mark(body(raw)?),
