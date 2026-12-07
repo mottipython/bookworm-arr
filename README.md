@@ -9,6 +9,14 @@ Docker next to Sonarr, Radarr, Audiobookshelf and the rest of the gang. It downl
 using **your own** Audible sign-in, frees them as M4B (or MP3) with covers, chapters and series details, and nudges
 Audiobookshelf to come and look. It works from a phone, too.
 
+> **New in 1.6:** the **Listen** player keeps a speed per book (saved on the server, so your phone and laptop agree),
+> plays a book in parts straight on to the next part, answers the **lock screen and headset buttons** (title, cover,
+> play/pause, ±30 s, next chapter), and has a **sleep timer**: 15 minutes to an hour, or the end of the chapter, fading
+> out over the last ten seconds. Listening again from an earlier spot now counts in the diary. **Collect bookmarks**
+> also gives **your notes as Markdown**, one section per book with Audible's notes and clips. The watcher tells your
+> ntfy topic when a **new numbered book comes out in a series you own** (a series it sees for the first time only
+> notes what is already out). New API call: `GET /api/notes.md`; `PUT /api/position` takes an optional `speed`.
+>
 > **New in 1.5:** **This week in books** (minutes a day, your streak and top book; listening in the browser counts),
 > **Check my freed books** (unreadable, cut short, no cover, not on your accounts, one ASIN in two folders), **Series
 > gaps** from Audible's catalog, **Old folders without an ID** (say which book a folder holds and its ID is written in),
@@ -35,10 +43,11 @@ What it does:
 - **Grab**, or **Bust 'em all out!** (grab and convert), or **Grab the new stuff** (whatever isn't freed yet).
 - **The watcher**: every few hours it checks for new books on its own and busts them out. Before each round it runs
   a read-only self-check (sign-in, library, activation bytes, licence request) and shouts at your
-  [ntfy](https://ntfy.sh) topic if Amazon moved the goalposts.
+  [ntfy](https://ntfy.sh) topic if Amazon moved the goalposts. After each round it looks (at most weekly per series)
+  for new numbered books in the series you own and tells the same topic.
 - **Stars, tags, hiding and fixes** for Audible's wonkier details (they go into the file names and tags).
-- **Listen** (new in 1.1) to freed books in the browser: ±30 s, speed 0.75× to 2×, chapter files of split books, and it
-  remembers where you stopped. One-file books keep in step with Audible: it offers to jump to Audible's spot when
+- **Listen** (new in 1.1) to freed books in the browser: ±30 s, speed 0.75× to 2× per book, chapter files of split books,
+  books in parts one after another, a sleep timer, lock-screen and headset controls, and it remembers where you stopped. One-file books keep in step with Audible: it offers to jump to Audible's spot when
   that's further on, and tells Audible where you got to.
 - **Glue** several freed books into one, without re-encoding.
 - **Take stuff home**: the shelf as a spreadsheet or web page, and every bookmark, clip and note from the Audible app as CSV.
