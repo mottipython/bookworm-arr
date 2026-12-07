@@ -32,6 +32,18 @@ fn app() -> &'static Arc<App> {
         fs::create_dir_all(books.join("Other/Single")).unwrap();
         fs::write(books.join("Other/Single/Single.m4b"), b"0123456789").unwrap();
         fs::write(books.join("Other/Single/notes.txt"), b"not audio").unwrap();
+        let opf = |asin: &str| {
+            bookworm_breakout::opf(&bookworm_breakout::Meta {
+                asin: asin.into(),
+                ..Default::default()
+            })
+        };
+        fs::write(books.join("Other/Single/metadata.opf"), opf("B000000001")).unwrap();
+        // Two books in one folder: its one metadata.opf can't say which file it means.
+        fs::create_dir_all(books.join("Shared")).unwrap();
+        fs::write(books.join("Shared/One.m4b"), b"one").unwrap();
+        fs::write(books.join("Shared/Two.m4b"), b"two").unwrap();
+        fs::write(books.join("Shared/metadata.opf"), opf("B000000002")).unwrap();
         fs::write(root.join("secret.mp3"), b"outside").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("secret.mp3"), books.join("Other/escape.mp3")).unwrap();
@@ -104,11 +116,17 @@ fn lists_freed_books() {
     assert_eq!(resp.status, 200);
     let data: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
     let books = data["books"].as_array().unwrap();
-    assert_eq!(books.len(), 2, "{books:?}");
+    assert_eq!(books.len(), 4, "{books:?}");
     assert_eq!(books[0]["title"], "Book");
     assert_eq!(books[0]["author"], "Author");
     assert_eq!(books[0]["files"][1]["path"], "Author/Book/chapters-mp3/002 - Two.mp3");
     assert_eq!(books[1]["id"], "Other/Single/Single.m4b");
+    assert_eq!(books[1]["asin"], "B000000001");
+    assert_eq!(books[2]["id"], "Shared/One.m4b");
+    assert!(
+        books[2]["asin"].is_null() && books[3]["asin"].is_null(),
+        "a shared folder's ID belongs to no one file"
+    );
 }
 
 #[test]
