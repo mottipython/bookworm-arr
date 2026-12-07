@@ -9,6 +9,14 @@ Docker next to Sonarr, Radarr, Audiobookshelf and the rest of the gang. It downl
 using **your own** Audible sign-in, frees them as M4B (or MP3) with covers, chapters and series details, and nudges
 Audiobookshelf to come and look. It works from a phone, too.
 
+> **New in 1.5:** **This week in books** (minutes a day, your streak and top book; listening in the browser counts),
+> **Check my freed books** (unreadable, cut short, no cover, not on your accounts, one ASIN in two folders), **Series
+> gaps** from Audible's catalog, **Old folders without an ID** (say which book a folder holds and its ID is written in),
+> and **Moving house** in Gear up: save a backup and restore it here or on the desktop app. Folders always stay inside
+> the container's volumes; the password, API key and hook secrets never go into a backup. Also fixes 1.4.0's blank
+> page. New API calls: `GET /api/week`, `POST`/`GET /api/verify`, `POST`/`GET /api/gaps`, `GET /api/unclaimed`,
+> `POST /api/claim`, `GET /api/backup`, `POST /api/restore` (the last three for a logged-in browser only).
+>
 > **New in 1.4:** a **Your shelf in numbers** card (hours owned and heard, top authors and narrators, series with no
 > gaps), a **Retry failed** button that lists why each book failed and grabs them again, and a heads-up before a grab
 > when a disk is short of room or two books would land in one folder. Books are matched by ASIN only, so a book

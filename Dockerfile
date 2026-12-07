@@ -7,7 +7,7 @@ FROM rust:1-slim-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake clang pkg-config \
     && rm -rf /var/lib/apt/lists/*
 ARG CORE_REPO=https://github.com/mottipython/bookworm-breakout.git
-ARG CORE_REF=v1.4.0
+ARG CORE_REF=v1.5.0
 WORKDIR /src
 RUN git clone --depth 1 --branch "$CORE_REF" "$CORE_REPO" bookworm-breakout-core
 COPY . bookworm-arr
