@@ -136,6 +136,13 @@ cd bookworm-arr && cargo build --release
 docker build -t bookworm-arr .
 ```
 
+## How it's built
+
+I wrote this with a lot of help from AI coding tools (Claude and Gemini). I direct the work, test it, and decide what
+ships. To keep it honest, every change goes through CI with tests, cargo audit, Snyk and a Trivy scan of the image,
+fuzzing runs every week, and GitHub secret scanning and Dependabot watch the repo. If you find a problem, see
+[SECURITY.md](SECURITY.md) or open an issue.
+
 ## Fine print
 
 Only for books you own, from your own account. Bookworm is not affiliated with Audible or Amazon. If a sign-in ever
