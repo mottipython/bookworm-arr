@@ -984,6 +984,10 @@ impl App {
     }
 
     fn sign_in_finish(self: &Arc<Self>, address: String) -> Resp {
+        // A wrong paste is refused before the sign-in in progress is used up, so it can be pasted again.
+        if let Err(e) = audible::code_from(address.trim()) {
+            return Resp::error(400, tidy(&e));
+        }
         let Some((pending, adding)) = lock(&self.pending).take() else {
             return Resp::error(409, "Start the sign-in first.");
         };

@@ -438,3 +438,21 @@ fn a_forgotten_password_is_reset_and_the_rest_kept() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
     fs::write(&path, good).unwrap();
 }
+
+#[test]
+fn a_wrong_paste_keeps_the_sign_in_going() {
+    let _turn = one_job();
+    let _audible = audible_folder();
+    let start = browser("POST", "/api/signin/start", r#"{"country":"us"}"#, true);
+    assert_eq!(start.status, 200);
+    let finish = |address: &str| {
+        let body = serde_json::json!({ "address": address }).to_string();
+        browser("POST", "/api/signin/finish", &body, true).status
+    };
+    assert_eq!(finish("https://example.com/not-it"), 400);
+    assert_eq!(
+        finish("still not it"),
+        400,
+        "the sign-in in progress is still there, not 409 'start first'"
+    );
+}
