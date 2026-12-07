@@ -10,7 +10,7 @@ permissions:
 
 # The core is a path dependency (../bookworm-breakout-core) pinned by tag, so both repos are checked out side by side.
 env:
-  CORE_REF: feat/1.6
+  CORE_REF: v1.6.0
 
 jobs:
   test:

@@ -11,7 +11,7 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
-  CORE_REF: v1.5.0
+  CORE_REF: v1.6.0
 
 jobs:
   build:
