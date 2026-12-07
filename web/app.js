@@ -664,20 +664,41 @@ const job2 = (path, body, then) => guarded(async () => {
   then();
 });
 
-$("sign-in").addEventListener("click", guarded(async () => {
-  const data = await api("signin/start", { country: $("store").value, adding: $("adding").checked });
-  $("amazon-link").href = data.url;
-  $("sign-in-steps").hidden = false;
-  window.open(data.url, "_blank", "noopener,noreferrer");
-}));
+// Reading the clipboard needs HTTPS or localhost; elsewhere the address goes in the box.
+const canPaste = window.isSecureContext && !!navigator.clipboard?.readText;
 
-$("finish-sign-in").addEventListener("click", guarded(async () => {
-  const address = $("landing").value.trim();
+async function finishSignIn(address) {
   if (!address) throw new Error("Paste the address of the error page first.");
+  if (!/[?&]openid\.oa2\.authorization_code=[^&#]+/.test(address)) {
+    throw new Error("That address has no sign-in code in it. Copy the whole address of the error page.");
+  }
   $("landing").value = "";
   await api("signin/finish", { address });
   $("sign-in-steps").hidden = true;
   poll();
+}
+
+$("sign-in").addEventListener("click", guarded(async () => {
+  const data = await api("signin/start", { country: $("store").value, adding: $("adding").checked });
+  $("amazon-link").href = data.url;
+  $("paste-finish").hidden = !canPaste;
+  $("paste-hint").hidden = true;
+  $("sign-in-steps").hidden = false;
+  window.open(data.url, "_blank", "noopener,noreferrer");
+}));
+
+$("finish-sign-in").addEventListener("click", guarded(() => finishSignIn($("landing").value.trim())));
+
+$("paste-finish").addEventListener("click", guarded(async () => {
+  let address;
+  try {
+    address = await navigator.clipboard.readText();
+  } catch {
+    $("paste-hint").hidden = false;
+    $("landing").focus();
+    return;
+  }
+  await finishSignIn(address.trim());
 }));
 
 $("sign-out-main").addEventListener("click", guarded(async () => {

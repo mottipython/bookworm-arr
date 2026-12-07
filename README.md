@@ -9,6 +9,10 @@ Docker next to Sonarr, Radarr, Audiobookshelf and the rest of the gang. It downl
 using **your own** Audible sign-in, frees them as M4B (or MP3) with covers, chapters and series details, and nudges
 Audiobookshelf to come and look. It works from a phone, too.
 
+> **New in 1.7:** signing in is one step shorter. After Amazon's sign-in, copy the error page's address and press
+> **Paste and finish** (on HTTPS or `localhost`, where browsers let a page read the clipboard); on plain `http://` paste it
+> into the box as before. A wrong paste is refused without spoiling the sign-in in progress.
+>
 > **New in 1.6:** the **Listen** player keeps a speed per book (saved on the server, so your phone and laptop agree),
 > plays a book in parts straight on to the next part, answers the **lock screen and headset buttons** (title, cover,
 > play/pause, ±30 s, next chapter), and has a **sleep timer**: 15 minutes to an hour, or the end of the chapter, fading
