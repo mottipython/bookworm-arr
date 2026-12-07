@@ -297,10 +297,11 @@ impl App {
             Route::CleanStorage => self.start("Clearing out the cage", |app| app.clean_storage()),
             Route::Listen => {
                 let mut books = listen::library(&self.output());
-                let parts: Vec<Vec<String>> = lock(&self.books)
-                    .iter()
+                let parts: Vec<Vec<String>> = self
+                    .known_books()
+                    .into_iter()
                     .filter(|b| b.parts.len() > 1)
-                    .map(|b| b.parts.clone())
+                    .map(|b| b.parts)
                     .collect();
                 listen::link_parts(&mut books, &parts);
                 Resp::ok(json!({"books": books}))
@@ -488,6 +489,7 @@ impl App {
 
     /// A line for each numbered book new in your series since the last round. The catalog is
     /// asked at most weekly per series; a series seen for the first time only notes its books.
+    /// A failed look goes to the log only, never to the alert.
     pub fn series_news(&self) -> Vec<String> {
         if audible::accounts().is_empty() {
             return Vec::new();
@@ -498,7 +500,11 @@ impl App {
                 .iter()
                 .map(|n| format!("New in {}: {}, {} ({})", n.series, n.number, n.title, n.asin))
                 .collect(),
-            Err(e) => vec![format!("Couldn't look for new books in your series: {}", tidy(&e))],
+            Err(e) => {
+                self.jobs
+                    .say(format!("Couldn't look for new books in your series: {}", tidy(&e)));
+                Vec::new()
+            }
         }
     }
 
@@ -1063,10 +1069,21 @@ impl App {
         }
     }
 
+    /// The shelf as last looked at, or before the first look since start, the cached listing.
+    fn known_books(&self) -> Vec<Book> {
+        let books = lock(&self.books).clone();
+        if books.is_empty() { shelf::cached_books() } else { books }
+    }
+
     fn cover(&self, asin: &str) -> Resp {
         let file = platform::cache_dir().join("covers").join(clean(asin));
         let bytes = fs::read(&file).ok().or_else(|| {
-            let url = lock(&self.books).iter().find(|b| b.asin == asin)?.cover_url.clone();
+            // A part has its book's cover.
+            let url = self
+                .known_books()
+                .into_iter()
+                .find(|b| b.asin == asin || b.parts.iter().any(|p| p == asin))?
+                .cover_url;
             let bytes = fetch_cover(&url)?;
             let _ = fs::create_dir_all(file.parent()?);
             let _ = fs::write(&file, &bytes);

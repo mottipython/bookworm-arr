@@ -629,7 +629,8 @@ audio.addEventListener("ended", () => {
   // A book in parts goes on to its next part.
   const next = player.book.next && player.books.find((b) => b.id === player.book.next);
   if (next) {
-    player.spots[next.id] = { book: next.id, file: 0, seconds: 0, speed: Number($("speed").value) };
+    // A part not started yet starts at the top, at this part's speed; one started keeps its own.
+    if (!player.spots[next.id]) player.spots[next.id] = { book: next.id, file: 0, seconds: 0, speed: Number($("speed").value) };
     openBook(next, true);
   }
 });

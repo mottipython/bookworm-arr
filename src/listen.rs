@@ -152,10 +152,10 @@ pub fn link_parts(books: &mut [Value], parts: &[Vec<String>]) {
         .collect();
     let mut next = BTreeMap::new();
     for list in parts {
-        for pair in list.windows(2) {
-            if let (Some(from), Some(to)) = (ids.get(&pair[0]), ids.get(&pair[1])) {
-                next.insert(from.clone(), to.clone());
-            }
+        // A part not freed yet is skipped, so part 1 goes on to part 3.
+        let here: Vec<&String> = list.iter().filter_map(|asin| ids.get(asin)).collect();
+        for pair in here.windows(2) {
+            next.insert(pair[0].clone(), pair[1].clone());
         }
     }
     for book in books {
@@ -300,6 +300,10 @@ mod tests {
         assert_eq!(books[0]["next"], "A/Seveneves Part 3/x.m4b");
         assert!(books[2].get("next").is_none(), "the last part ends the book");
         assert!(books[3].get("next").is_none());
+
+        let mut gap = vec![book("P1", Some("P1")), book("P3", Some("P3"))];
+        link_parts(&mut gap, &[vec!["P1".into(), "P2".into(), "P3".into()]]);
+        assert_eq!(gap[0]["next"], "P3", "a part not freed is skipped");
     }
 
     #[test]
