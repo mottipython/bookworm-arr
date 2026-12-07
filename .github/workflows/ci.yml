@@ -37,4 +37,6 @@ jobs:
           cargo test --locked
       - name: Web script parses
         working-directory: bookworm-arr
-        run: node --check web/app.js
+        run: |
+          node --check web/app.js
+          node tests/web_smoke.mjs

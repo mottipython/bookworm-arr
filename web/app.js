@@ -266,10 +266,13 @@ $("pick-none").addEventListener("click", () => {
   loadBooks();
 });
 
-const job = (path, body = {}) => guarded(async () => {
-  await api(path, body);
-  poll();
-});
+/** A button that starts a server job. A function declaration, so buttons wired above can use it. */
+function job(path, body = {}) {
+  return guarded(async () => {
+    await api(path, body);
+    poll();
+  });
+}
 
 function grab(convert) {
   return guarded(async () => {
