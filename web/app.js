@@ -147,6 +147,10 @@ async function loadBooks() {
   loadStorage();
   loadFailed();
   loadStats();
+  loadWeek();
+  loadUnclaimed();
+  loadVerified();
+  loadGaps();
 }
 
 // "Retry failed (N)", with each book's reason in the tooltip.
@@ -181,6 +185,100 @@ async function loadStats() {
   $("stats-body").replaceChildren(el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
   box.hidden = false;
 }
+
+// Minutes per day for the last seven days, from the listening diary.
+async function loadWeek() {
+  const w = await api("week").catch(() => null);
+  const box = $("week");
+  if (!w || !w.days.some((d) => d > 0)) { box.hidden = true; return; }
+  const most = Math.max(...w.days);
+  const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  // The server's day numbers count from 1970-01-01, a Thursday; its clock decides what "today" is.
+  $("week-days").replaceChildren(...w.days.map((seconds, i) => {
+    const day = i === 6 ? "Today" : names[(w.today - 6 + i + 4) % 7];
+    const bar = el("div", { title: `${day}: ${Math.round(seconds / 60)} min` }, el("span", { textContent: day }));
+    bar.style.height = `${Math.round((seconds / most) * 100)}%`;
+    return bar;
+  }));
+  const total = Math.round(w.days.reduce((a, b) => a + b, 0) / 60);
+  const parts = [`${total} min this week`];
+  if (w.streak > 1) parts.push(`${w.streak} days in a row`);
+  if (w.top) parts.push(`most of it ${w.top.title}`);
+  $("week-text").textContent = parts.join(" · ") + ".";
+  box.hidden = false;
+}
+
+// Freed folders with no ASIN: tick the right book and its ID is written in.
+async function loadUnclaimed() {
+  const data = await api("unclaimed").catch(() => null);
+  const box = $("unclaimed");
+  if (!data || !data.folders.length) { box.hidden = true; return; }
+  $("unclaimed-title").textContent = `Old folders without an ID (${data.folders.length})`;
+  $("unclaimed-rows").replaceChildren(...data.folders.map((f) => {
+    const pick = el("select", { "aria-label": `Book in ${f.folder}` },
+      el("option", { value: "", textContent: "Pick a book" }),
+      ...data.books.map((b) => el("option", { value: b.asin, textContent: `${b.title} (${b.asin})`, selected: f.guess && f.guess.asin === b.asin })));
+    const tick = el("input", { type: "checkbox", "aria-label": `Write the ID into ${f.folder}` });
+    pick.addEventListener("change", () => { if (!pick.value) tick.checked = false; });
+    const row = el("div", { class: "claim-row" }, tick, el("code", { textContent: f.folder }), pick);
+    row.dataset.folder = f.folder;
+    return row;
+  }));
+  box.hidden = false;
+}
+
+$("claim-go").addEventListener("click", guarded(async () => {
+  let wrote = 0;
+  for (const row of $("unclaimed-rows").children) {
+    const [tick, , pick] = row.children;
+    if (!tick.checked || !pick.value) continue;
+    const done = await api("claim", { folder: row.dataset.folder, asin: pick.value });
+    say(`${row.dataset.folder} is ${done.title} now.`);
+    wrote++;
+  }
+  if (!wrote) throw new Error("Tick the folders whose book is right first.");
+  loadBooks();
+}));
+
+async function loadVerified() {
+  const data = await api("verify").catch(() => null);
+  const body = $("verify-body");
+  if (!data || data.problems === null) { body.replaceChildren(); return; }
+  if (!data.problems.length) { body.replaceChildren(el("p", { class: "muted", textContent: "Every freed book looks whole." })); return; }
+  $("verify").open = true;
+  body.replaceChildren(el("ul", { class: "found" }, ...data.problems.map((p) =>
+    el("li", {}, el("b", { textContent: p.title || p.asin }), ` · ${p.trouble} `, el("code", { textContent: p.folder })))));
+}
+
+$("verify-go").addEventListener("click", job("verify"));
+
+async function loadGaps() {
+  const data = await api("gaps").catch(() => null);
+  const body = $("gaps-body");
+  if (!data || data.gaps === null) { body.replaceChildren(); return; }
+  if (!data.gaps.length) { body.replaceChildren(el("p", { class: "muted", textContent: "No gaps in the series you own." })); return; }
+  body.replaceChildren(el("ul", { class: "found" }, ...data.gaps.map((g) =>
+    el("li", {}, el("b", { textContent: g.series }), ` (you own ${g.owned.join(", ")}): `,
+      ...g.missing.flatMap((m, i) => [i ? ", " : "",
+        el("a", { href: m.store, target: "_blank", rel: "noopener noreferrer", textContent: `${m.number}${m.title ? " " + m.title : ""}` }),
+        m.wished ? " (wished)" : ""])))));
+}
+
+$("gaps-go").addEventListener("click", job("gaps"));
+
+// A backup goes up as it is: the server checks it's one of ours.
+$("restore-go").addEventListener("click", guarded(async () => {
+  const file = $("restore-file").files[0];
+  if (!file) throw new Error("Pick a backup file first.");
+  const reply = await fetch("api/restore", {
+    method: "POST", credentials: "same-origin", body: await file.text(),
+    headers: { "X-Bookworm": "1", "Content-Type": "application/json" },
+  });
+  const data = await reply.json().catch(() => ({}));
+  if (!reply.ok) throw new Refused(reply.status, data.error || `The server said ${reply.status}.`);
+  for (const line of data.lines) say(line);
+  loadBooks();
+}));
 
 function size(bytes) {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -266,10 +364,13 @@ $("pick-none").addEventListener("click", () => {
   loadBooks();
 });
 
-const job = (path, body = {}) => guarded(async () => {
-  await api(path, body);
-  poll();
-});
+/** A button that starts a server job. A function declaration, so buttons wired above can use it. */
+function job(path, body = {}) {
+  return guarded(async () => {
+    await api(path, body);
+    poll();
+  });
+}
 
 function grab(convert) {
   return guarded(async () => {
@@ -325,7 +426,7 @@ $("edit").addEventListener("close", guarded(async () => {
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const audio = $("audio");
-const player = { book: null, file: 0, spots: {}, loading: false, sync: false, synced: 0 };
+const player = { book: null, file: 0, fileOf: null, spots: {}, loading: false, sync: false, synced: 0 };
 const SYNC_EVERY = 120000;
 
 function clock(seconds) {
@@ -394,6 +495,9 @@ function pushAudible() {
 }
 
 function playFile(index, at = 0, autoplay = true) {
+  // Moving on within a book: keep where the last file got to, so the diary counts its end.
+  if (player.book && player.fileOf === player.book.id) saveSpot();
+  player.fileOf = player.book && player.book.id;
   player.file = index;
   player.loading = true;
   audio.src = "api/audio?f=" + encodeURIComponent(player.book.files[index].path);

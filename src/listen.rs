@@ -143,6 +143,25 @@ fn walk(root: &Path, dir: &Path, depth: usize, books: &mut Vec<Value>) {
     }
 }
 
+/// The ASIN of the player's book `id`: from its folder's metadata.opf, and only when that folder
+/// holds one book, as one opf can't say which of several files it means.
+pub fn asin_for(root: &Path, id: &str) -> Option<String> {
+    let path = config::inside(root, id).ok()?;
+    if path.is_dir() {
+        return name(&path)
+            .starts_with("chapters-")
+            .then(|| bookworm_breakout::read_asin(path.parent()?))
+            .flatten();
+    }
+    let folder = path.parent()?;
+    let audio = fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && mime(&e.path()).is_some())
+        .count();
+    (audio == 1).then(|| bookworm_breakout::read_asin(folder)).flatten()
+}
+
 /// Where a book was left: which of its files and how far in.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
@@ -173,6 +192,12 @@ impl Spots {
             path,
             map: Mutex::new(map),
         }
+    }
+
+    /// Reads the file again, after a restore.
+    pub fn reload(&self) {
+        let fresh = Self::at(self.path.clone());
+        *self.map.lock().unwrap_or_else(|e| e.into_inner()) = fresh.map.into_inner().unwrap_or_default();
     }
 
     pub fn all(&self) -> Value {

@@ -256,6 +256,8 @@ fn hooks_need_login_and_csrf_and_never_show_secrets() {
 
 #[test]
 fn second_copy_stays_inside_the_copies_volume() {
+    // A restore rewrites settings.json, so this takes turns with it.
+    let _one = one_job();
     let s = json(&browser("GET", "/api/settings", "", false));
     let save = |copy_to: &str| {
         let body = serde_json::json!({
@@ -324,4 +326,92 @@ fn stats_and_failed_lists_need_a_login() {
     assert!(s["books"].is_u64() && s["podcasts"]["episodes"].is_u64(), "{s}");
     let f = json(&call("GET", "/api/failed", "", Some(KEY), false));
     assert!(f["failed"].is_array(), "{f}");
+}
+
+#[test]
+fn backup_is_for_a_logged_in_browser_and_round_trips() {
+    // A restore rewrites the diary, so these take turns.
+    let _one = one_job();
+    assert_eq!(call("GET", "/api/backup", "", Some(KEY), false).status, 403);
+    browser(
+        "PUT",
+        "/api/position",
+        r#"{"book":"Other/x.m4b","file":0,"seconds":42}"#,
+        true,
+    );
+    let backup = browser("GET", "/api/backup", "", false);
+    assert_eq!(backup.status, 200);
+    let text = String::from_utf8(backup.body).unwrap();
+    assert!(text.contains("bookworm-breakout backup") && text.contains("listen.json"));
+    assert!(!text.contains("api_key"), "the server's own secrets stay behind");
+
+    assert_eq!(call("POST", "/api/restore", &text, Some(KEY), true).status, 403);
+    assert_eq!(browser("POST", "/api/restore", "not a backup", true).status, 400);
+    let restored = browser("POST", "/api/restore", &text, true);
+    assert_eq!(restored.status, 200);
+    let lines = json(&restored)["lines"].to_string();
+    assert!(
+        lines.contains("listen.json") && !lines.contains("pick another"),
+        "{lines}"
+    );
+    assert!(temp().join("config/before-restore.json").exists());
+}
+
+#[test]
+fn claiming_stays_in_the_library_and_needs_a_book_on_the_shelf() {
+    let claim = |folder: &str| {
+        browser(
+            "POST",
+            "/api/claim",
+            &format!(r#"{{"folder":"{folder}","asin":"{ASIN}"}}"#),
+            true,
+        )
+    };
+    assert_eq!(
+        call(
+            "POST",
+            "/api/claim",
+            r#"{"folder":"Author/Book","asin":"B00IIS32NI"}"#,
+            Some(KEY),
+            true
+        )
+        .status,
+        403
+    );
+    assert_eq!(claim("../../etc").status, 400);
+    assert_eq!(claim("Nowhere").status, 400);
+    let answer = claim("Author/Book");
+    assert_eq!(answer.status, 400, "nobody is signed in, so the shelf has no such book");
+    let unclaimed = browser("GET", "/api/unclaimed", "", false);
+    assert_eq!(unclaimed.status, 200);
+    assert_eq!(
+        json(&unclaimed)["folders"],
+        serde_json::json!([]),
+        "Author/Book has its ID"
+    );
+}
+
+#[test]
+fn listening_in_the_browser_fills_the_diary() {
+    // A restore rewrites the diary, so these take turns.
+    let _one = one_job();
+    let spot = |seconds: f64| {
+        browser(
+            "PUT",
+            "/api/position",
+            &format!(r#"{{"book":"Author/Book/Book.m4b","file":0,"seconds":{seconds}}}"#),
+            true,
+        )
+    };
+    assert_eq!(spot(10.0).status, 200);
+    assert_eq!(spot(10.5).status, 200);
+    assert_eq!(spot(5000.0).status, 200, "a skip ahead is saved but not counted");
+    let week = json(&browser("GET", "/api/week", "", false));
+    assert_eq!(week["days"][6], 0.5, "{week}");
+    assert_eq!(week["top"]["asin"], ASIN);
+    assert_eq!(week["streak"], 1);
+    assert!(
+        week["today"].as_u64().unwrap() > 20_000,
+        "the server's day number labels the bars"
+    );
 }

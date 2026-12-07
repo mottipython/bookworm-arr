@@ -1,9 +1,7 @@
 //! `bookworm-arr`: serves the web app on `BOOKWORM_BIND` with a handful of worker threads.
 use bookworm_arr::{
     api::{App, Caller},
-    auth, config,
-    route::{self, MAX_BODY},
-    watch,
+    auth, config, route, watch,
     web::{Resp, SECURITY_HEADERS},
 };
 use std::{
@@ -38,11 +36,12 @@ fn forwarded_for(rq: &Request) -> Option<String> {
 fn answer(app: &Arc<App>, rq: &mut Request) -> Resp {
     let method = rq.method().as_str().to_owned();
     let url = rq.url().to_owned();
-    if rq.body_length().is_some_and(|n| n > MAX_BODY) {
+    let limit = route::max_body(&app.env.base, &url);
+    if rq.body_length().is_some_and(|n| n > limit) {
         return Resp::error(413, "That's more than a bookworm can chew");
     }
     let mut body = Vec::new();
-    if rq.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut body).is_err() {
+    if rq.as_reader().take(limit as u64 + 1).read_to_end(&mut body).is_err() {
         return Resp::error(400, "The request broke off");
     }
     let who = Caller {

@@ -64,6 +64,29 @@
       <summary>Your shelf in numbers</summary>
       <div id="stats-body"></div>
     </details>
+    <details id="week" class="card stats" hidden>
+      <summary>This week in books</summary>
+      <div id="week-days" class="week"></div>
+      <p id="week-text" class="muted"></p>
+    </details>
+    <details id="unclaimed" class="card stats" hidden>
+      <summary id="unclaimed-title">Old folders without an ID</summary>
+      <p class="muted small">These hold a freed book but no metadata.opf with its ASIN, so the shelf can't tell they're free. Tick each one whose book is right (or pick the right one) and its ID gets written in. Unticked folders stay as they are.</p>
+      <div id="unclaimed-rows"></div>
+      <button id="claim-go" class="small">Write the IDs</button>
+    </details>
+    <details id="verify" class="card stats">
+      <summary>Check my freed books</summary>
+      <p class="muted small">Reads every freed file: anything unreadable, cut short, without a cover, not on your accounts, or with its ASIN in two folders.</p>
+      <button id="verify-go" class="small ghost">Check them</button>
+      <div id="verify-body"></div>
+    </details>
+    <details id="gaps" class="card stats">
+      <summary>Series gaps</summary>
+      <p class="muted small">Asks Audible's catalog which numbered books of your series you don't own.</p>
+      <button id="gaps-go" class="small ghost">Look for gaps</button>
+      <div id="gaps-body"></div>
+    </details>
     <div id="books" class="books"></div>
     <div id="empty" class="empty" hidden>
       <img src="art/empty.webp" alt="The bookworm asleep in a hammock">
@@ -208,6 +231,16 @@
       <div class="row">
         <button id="collect-bookmarks" class="ghost">Collect bookmarks and clips</button>
         <a id="bookmarks-link" class="button ghost" href="api/bookmarks.csv" download hidden>Download bookmarks</a>
+      </div>
+    </div>
+
+    <div class="card teal">
+      <h2>Moving house</h2>
+      <p class="muted">One file with your settings, stars and tags, fixes, chapter names, the freed and failed lists, the listening diary and where each book was left. The password, API key and hook secrets stay here. Folders always stay inside this container's volumes.</p>
+      <div class="row">
+        <a class="button ghost" href="api/backup" download>Save a backup</a>
+        <input id="restore-file" type="file" accept=".json,application/json" aria-label="Backup file">
+        <button id="restore-go" class="ghost">Restore it</button>
       </div>
     </div>
 

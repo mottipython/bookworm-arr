@@ -16,6 +16,7 @@ use bookworm_breakout::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs,
     io::{Read, Seek, SeekFrom},
     net::IpAddr,
@@ -65,7 +66,17 @@ pub struct App {
     asking: AtomicUsize,
     updates: Updates,
     update_check: bool,
+    /// The last "Check my freed books" findings.
+    verified: Mutex<Option<Value>>,
+    /// The last series gaps found.
+    gaps: Mutex<Option<Value>>,
+    /// Each player book's last saved spot and when, so the diary counts only time heard.
+    heard: Mutex<HashMap<String, (Instant, usize, f64)>>,
 }
+
+/// A backup from the web app also carries the player's spots; its own password, key and hook
+/// secrets stay behind.
+const BACKUP_EXTRA: [&str; 1] = ["listen.json"];
 
 /// At most this many player calls to Audible at once; the rest are told to wait.
 const MAX_ASKING: usize = 2;
@@ -133,6 +144,9 @@ impl App {
             asking: AtomicUsize::new(0),
             updates: Updates::default(),
             update_check: !updates::disabled(),
+            verified: Mutex::default(),
+            gaps: Mutex::default(),
+            heard: Mutex::default(),
         })
     }
 
@@ -186,6 +200,9 @@ impl App {
                 | Route::SaveHooks(_)
                 | Route::TestHook(_)
                 | Route::CleanStorage
+                | Route::Claim(_)
+                | Route::Backup
+                | Route::Restore(_)
         );
         if session_only && access != Access::Session {
             return Resp::error(403, "Only a logged-in browser can do that, not the API key.");
@@ -256,6 +273,18 @@ impl App {
             Route::Storage => self.storage(),
             Route::Stats => Resp::ok(json!(shelf::stats::stats(&lock(&self.books)))),
             Route::Failed => self.failed(),
+            Route::Week => self.week(),
+            Route::Verify => self.start("Checking your freed books", |app| app.verify()),
+            Route::Verified => Resp::ok(json!({ "problems": lock(&self.verified).clone() })),
+            Route::FindGaps => self.start("Looking for series gaps", |app| app.find_gaps()),
+            Route::Gaps => Resp::ok(json!({ "gaps": lock(&self.gaps).clone() })),
+            Route::Unclaimed => self.unclaimed(),
+            Route::Claim(c) => self.claim(&c.folder, &c.asin),
+            Route::Backup => match shelf::backup::pack(&BACKUP_EXTRA) {
+                Ok(text) => Resp::download("application/json", "bookworm-backup.json", text),
+                Err(e) => Resp::error(500, format!("Couldn't make the backup: {e}")),
+            },
+            Route::Restore(text) => self.restore(&text),
             Route::RetryFailed => self.start("Trying the failed ones again", |app| {
                 let line = app.retry_failed();
                 app.jobs.say(line);
@@ -265,7 +294,10 @@ impl App {
             Route::Audio(path) => self.audio(&path, who.range.as_deref()),
             Route::Positions => Resp::ok(self.spots.all()),
             Route::SavePosition(p) => match self.spots.save(&p.book, p.file, p.seconds) {
-                Ok(()) => Resp::ok(json!({"ok": true})),
+                Ok(()) => {
+                    self.note_heard(&p.book, p.file, p.seconds);
+                    Resp::ok(json!({"ok": true}))
+                }
                 Err(e) => Resp::error(500, format!("Couldn't save the spot: {e}")),
             },
             Route::AudiblePosition(asin) => self.ask_audible(|| {
@@ -474,6 +506,191 @@ impl App {
             })
             .collect();
         Resp::ok(json!({ "failed": list }))
+    }
+
+    /// Adds the time between two saved spots of a book to the listening diary: forward only, in
+    /// the same file or into the next, and no faster than the player's top speed, so a skip ahead
+    /// isn't counted as listening.
+    fn note_heard(&self, book: &str, file: usize, seconds: f64) {
+        let now = Instant::now();
+        let last = {
+            let mut heard = lock(&self.heard);
+            if heard.len() > 1000 {
+                heard.clear();
+            }
+            heard.insert(book.to_owned(), (now, file, seconds))
+        };
+        let Some((then, old_file, old_seconds)) = last else {
+            return;
+        };
+        let moved = match file.checked_sub(old_file) {
+            Some(0) => seconds - old_seconds,
+            Some(1) => seconds,
+            _ => return,
+        };
+        if moved <= 0.0 || moved > now.duration_since(then).as_secs_f64() * 3.0 + 1.0 {
+            return;
+        }
+        if let Some(asin) = listen::asin_for(&self.output(), book) {
+            shelf::diary::add(&asin, moved);
+        }
+    }
+
+    fn week(&self) -> Resp {
+        let week = shelf::diary::week();
+        let books = lock(&self.books);
+        let top = week.top.as_ref().map(|(asin, seconds)| {
+            let title = books
+                .iter()
+                .find(|b| b.asin == *asin || b.parts.contains(asin))
+                .map(|b| b.meta.title.clone());
+            json!({"asin": asin, "title": title.unwrap_or_else(|| asin.clone()), "seconds": seconds})
+        });
+        let today = shelf::diary::today();
+        Resp::ok(json!({"days": week.days, "streak": week.streak, "top": top, "today": today}))
+    }
+
+    fn verify(&self) {
+        let books: Vec<Book> = lock(&self.books).clone();
+        let output = self.output();
+        let problems = shelf::verify::verify(&books, &output, &|done, total| {
+            if done % 100 == 0 || done == total {
+                self.jobs.say(format!("Checked {done} of {total} freed books."));
+            }
+        });
+        let title = |asin: &Option<String>| {
+            asin.as_ref()
+                .and_then(|a| books.iter().find(|b| b.asin == *a))
+                .map(|b| b.meta.title.clone())
+        };
+        let list: Vec<Value> = problems
+            .iter()
+            .map(|p| {
+                json!({
+                    // The audiobooks folder itself shows as ".".
+                    "folder": Path::new(".").join(p.folder.strip_prefix(&output).unwrap_or(&p.folder)),
+                    "asin": p.asin, "book": p.book, "title": title(&p.book),
+                    "trouble": p.trouble.describe(),
+                })
+            })
+            .collect();
+        self.jobs.say(if list.is_empty() {
+            "Every freed book looks whole.".to_owned()
+        } else {
+            format!("Found {} thing(s) to look at. See Check my freed books.", list.len())
+        });
+        *lock(&self.verified) = Some(json!(list));
+    }
+
+    fn find_gaps(&self) {
+        let books: Vec<Book> = lock(&self.books).clone();
+        if books.is_empty() {
+            return self.jobs.say("Look at your shelf first, then look for gaps.");
+        }
+        let found = audible::Client::stored().and_then(|client| shelf::gaps::find(&client, &books));
+        match found {
+            Ok(gaps) => {
+                self.jobs.say(format!("{} series with books missing.", gaps.len()));
+                let list: Vec<Value> = gaps
+                    .iter()
+                    .map(|g| {
+                        let store = books
+                            .iter()
+                            .find(|b| b.series_asin == g.series_asin)
+                            .map_or("com", |b| b.store.as_str());
+                        let missing: Vec<Value> = g
+                            .missing
+                            .iter()
+                            .map(|m| {
+                                json!({"number": m.number, "asin": m.asin, "title": m.title, "wished": m.wished,
+                                       "store": format!("https://www.audible.{store}/pd/{}", m.asin)})
+                            })
+                            .collect();
+                        json!({"series": g.series, "series_asin": g.series_asin, "owned": g.owned, "missing": missing})
+                    })
+                    .collect();
+                *lock(&self.gaps) = Some(json!(list));
+            }
+            Err(e) => self.jobs.say(format!("Couldn't ask the catalog: {e}")),
+        }
+    }
+
+    fn unclaimed(&self) -> Resp {
+        let s = self.env.settings();
+        let output = PathBuf::from(&s.output);
+        let books = lock(&self.books);
+        let title = |asin: &str| shelf::claim::meta_for(&books, asin).map(|m| m.title);
+        let folders: Vec<Value> = shelf::claim::unclaimed(&books, &output, &s.template)
+            .into_iter()
+            .map(|u| {
+                let guess = u
+                    .suggested
+                    .as_deref()
+                    .and_then(|a| Some(json!({"asin": a, "title": title(a)?})));
+                json!({"folder": u.folder.strip_prefix(&output).unwrap_or(&u.folder), "guess": guess})
+            })
+            .collect();
+        let mut owned: Vec<(String, String)> = books
+            .iter()
+            .filter(|b| !b.wished)
+            .flat_map(|b| std::iter::once(&b.asin).chain(&b.parts))
+            .filter_map(|a| Some((a.clone(), title(a)?)))
+            .collect();
+        owned.sort_by_key(|(_, t)| t.to_lowercase());
+        let owned: Vec<Value> = owned
+            .into_iter()
+            .map(|(asin, title)| json!({"asin": asin, "title": title}))
+            .collect();
+        Resp::ok(json!({"folders": folders, "books": owned}))
+    }
+
+    /// Writes a book's metadata.opf into an ID-less folder the user has said holds that book.
+    fn claim(&self, folder: &str, asin: &str) -> Resp {
+        let output = self.output();
+        let real = config::inside(&output, folder).and_then(|p| {
+            let real = p.canonicalize().map_err(|_| format!("{folder} isn't there"))?;
+            let root = output.canonicalize().map_err(|e| e.to_string())?;
+            if real.starts_with(&root) && real.is_dir() {
+                Ok(real)
+            } else {
+                Err(format!("{folder} isn't a folder in the library"))
+            }
+        });
+        let folder_path = match real {
+            Ok(p) => p,
+            Err(e) => return Resp::error(400, e),
+        };
+        let Some(meta) = shelf::claim::meta_for(&lock(&self.books), asin) else {
+            return Resp::error(400, "That ASIN isn't a book or part on your shelf.");
+        };
+        if let Err(e) = shelf::claim::claim(&folder_path, &meta) {
+            let hint = if e.contains("Read-only") || e.contains("ermission") {
+                " The audiobooks volume may be mounted read-only."
+            } else {
+                ""
+            };
+            return Resp::error(409, format!("Couldn't write the ID: {e}.{hint}"));
+        }
+        self.reflag();
+        Resp::ok(json!({"ok": true, "title": meta.title}))
+    }
+
+    /// Puts a backup in place. Folders stay inside this container's volumes, whatever the
+    /// backup's computer used.
+    fn restore(&self, text: &str) -> Resp {
+        let lines = match shelf::backup::unpack(text, &BACKUP_EXTRA) {
+            Ok(lines) => lines,
+            Err(e) => return Resp::error(400, e),
+        };
+        self.env.settings().save();
+        self.spots.reload();
+        marks::attach(&mut lock(&self.books));
+        self.reflag();
+        let lines: Vec<String> = lines
+            .into_iter()
+            .filter(|l| !l.ends_with("pick another on the Bust out tab."))
+            .collect();
+        Resp::ok(json!({"ok": true, "lines": lines}))
     }
 
     fn grab_now(&self, picked: &[(String, String)], convert: bool) -> shelf::Tally {
