@@ -1,5 +1,6 @@
-//! The watcher: every few hours a read-only self-check, then grab and free whatever is new.
-//! A failed self-check is pushed to the ntfy topic from the settings.
+//! The watcher: every few hours a read-only self-check, then grab and free whatever is new and
+//! look for new numbered books in your series. A failed self-check and series news are pushed to
+//! the ntfy topic from the settings.
 use crate::{api::App, jobs::tidy};
 use bookworm_breakout::{audible, shelf};
 use serde_json::json;
@@ -45,6 +46,23 @@ pub fn run(app: Arc<App>) {
             let _ = app.start("The watcher's round", |app| {
                 let line = app.round();
                 app.jobs.say(line);
+                let news = app.series_news();
+                for line in &news {
+                    app.jobs.say(line.clone());
+                }
+                let topic = app.ntfy();
+                if !news.is_empty()
+                    && !topic.is_empty()
+                    && let Err(e) = alert(
+                        &topic,
+                        "New in your series",
+                        "default",
+                        "books,bookworm",
+                        &news.join("\n"),
+                    )
+                {
+                    eprintln!("Couldn't reach ntfy: {}", tidy(&e));
+                }
             });
         }
     }
@@ -78,22 +96,22 @@ pub fn self_check(app: &App) -> bool {
     eprintln!("{line}");
     let topic = app.ntfy();
     if !topic.is_empty()
-        && let Err(e) = alert(&topic, &line)
+        && let Err(e) = alert(&topic, "Bookworm self-check failed", "high", "warning,bookworm", &line)
     {
         eprintln!("Couldn't reach ntfy: {}", tidy(&e));
     }
     false
 }
 
-fn alert(topic: &str, line: &str) -> Result<(), String> {
+fn alert(topic: &str, title: &str, priority: &str, tags: &str, text: &str) -> Result<(), String> {
     ureq::post(topic)
         .config()
         .timeout_global(Some(Duration::from_secs(20)))
         .build()
-        .header("Title", "Bookworm self-check failed")
-        .header("Priority", "high")
-        .header("Tags", "warning,bookworm")
-        .send(line)
+        .header("Title", title)
+        .header("Priority", priority)
+        .header("Tags", tags)
+        .send(text)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

@@ -124,6 +124,9 @@ pub struct Position {
     pub book: String,
     pub file: usize,
     pub seconds: f64,
+    /// The book's playback speed, kept with its spot.
+    #[serde(default)]
+    pub speed: Option<f64>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -192,6 +195,7 @@ pub enum Route {
         html: bool,
     },
     BookmarksCsv,
+    NotesMd,
     Files,
     /// Space the locked downloads and leftover `.part` files take.
     Storage,
@@ -407,7 +411,11 @@ fn validate(route: &Route) -> Result<(), Refusal> {
         }
         Route::SavePosition(p) => {
             short(&p.book, "The book")?;
-            if p.book.is_empty() || p.file >= 10_000 || !(0.0..1e7).contains(&p.seconds) {
+            if p.book.is_empty()
+                || p.file >= 10_000
+                || !(0.0..1e7).contains(&p.seconds)
+                || p.speed.is_some_and(|s| !(0.5..=3.0).contains(&s))
+            {
                 return Err(refuse(400, "That spot doesn't look right"));
             }
         }
@@ -474,6 +482,7 @@ pub fn parse(base: &str, method: &str, url: &str, raw: &[u8]) -> Result<Route, R
         ("GET", "/api/export.csv") => Route::Export { html: false },
         ("GET", "/api/export.html") => Route::Export { html: true },
         ("GET", "/api/bookmarks.csv") => Route::BookmarksCsv,
+        ("GET", "/api/notes.md") => Route::NotesMd,
         ("GET", "/api/files") => Route::Files,
         ("GET", "/api/storage") => Route::Storage,
         ("GET", "/api/stats") => Route::Stats,
