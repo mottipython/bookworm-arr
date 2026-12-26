@@ -422,7 +422,7 @@ fn a_forgotten_password_is_reset_and_the_rest_kept() {
     app();
     let new = bookworm_arr::config::reset_password().unwrap();
     assert_eq!(new.len(), 16);
-    let file = ServerFile::load();
+    let file = ServerFile::load().unwrap();
     assert!(file.password.as_ref().unwrap().verify(&new));
     assert_eq!(file.api_key, KEY, "the API key stays");
     let path = std::env::var("BOOKWORM_CONFIG_DIR")

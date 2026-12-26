@@ -125,7 +125,7 @@ fn web_address(url: &str) -> bool {
 
 impl App {
     pub fn new(env: Env) -> Result<Self, String> {
-        let mut file = ServerFile::load();
+        let mut file = ServerFile::load()?;
         if file.api_key.is_empty() {
             file.api_key = auth::random_hex(32);
             file.save()?;

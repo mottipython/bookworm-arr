@@ -148,7 +148,7 @@ fn main() -> ExitCode {
     let app = match App::new(env) {
         Ok(app) => Arc::new(app),
         Err(e) => {
-            eprintln!("Can't write the config folder: {e}");
+            eprintln!("Can't use the config folder: {e}");
             return ExitCode::FAILURE;
         }
     };
