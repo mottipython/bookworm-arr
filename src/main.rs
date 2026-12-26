@@ -6,7 +6,7 @@ use bookworm_arr::{
 };
 use std::{
     io::{Cursor, Read},
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     process::ExitCode,
     sync::Arc,
     thread,
@@ -89,10 +89,17 @@ fn serve(app: &Arc<App>, mut rq: Request) {
     let _ = rq.respond(out);
 }
 
+/// Where the server listening on `bind` answers: `bind` itself, or this machine if it takes every address.
+fn reachable(bind: &str) -> String {
+    match bind.parse::<SocketAddr>() {
+        Ok(a) if a.ip().is_unspecified() => format!("127.0.0.1:{}", a.port()),
+        _ => bind.to_owned(),
+    }
+}
+
 /// `--health`: the image's HEALTHCHECK, so the image needs no curl.
 fn health(env: &config::Env) -> ExitCode {
-    let port = env.bind.rsplit(':').next().unwrap_or("8484");
-    let url = format!("http://127.0.0.1:{port}{}/api/health", env.base);
+    let url = format!("http://{}{}/api/health", reachable(&env.bind), env.base);
     match ureq::get(&url)
         .config()
         .timeout_global(Some(std::time::Duration::from_secs(4)))
@@ -168,4 +175,18 @@ fn main() -> ExitCode {
         let _ = w.join();
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_asks_the_address_the_server_listens_on() {
+        assert_eq!(reachable("0.0.0.0:8484"), "127.0.0.1:8484");
+        assert_eq!(reachable("[::]:8484"), "127.0.0.1:8484");
+        assert_eq!(reachable("192.168.1.5:9000"), "192.168.1.5:9000");
+        assert_eq!(reachable("[::1]:8484"), "[::1]:8484");
+        assert_eq!(reachable("localhost:8484"), "localhost:8484");
+    }
 }
