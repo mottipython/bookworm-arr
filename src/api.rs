@@ -1029,6 +1029,8 @@ impl App {
 
     fn mark(&self, m: route::Mark) -> Resp {
         let f = m.fix;
+        // Held to the end: each save rewrites the whole marks file, so two at once would lose one.
+        let mut books = lock(&self.books);
         // The page doesn't edit chapter names; keep any that are saved, also before the shelf is loaded.
         let mut saved = [Book {
             asin: m.asin.clone(),
@@ -1053,7 +1055,7 @@ impl App {
         if let Err(e) = marks::save(&m.asin, &mark) {
             return Resp::error(500, format!("Couldn't save: {e}"));
         }
-        if let Some(book) = lock(&self.books).iter_mut().find(|b| b.asin == m.asin) {
+        if let Some(book) = books.iter_mut().find(|b| b.asin == m.asin) {
             book.meta = mark.fix.apply(&book.audible);
             book.mark = mark;
         }

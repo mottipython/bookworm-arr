@@ -517,3 +517,31 @@ fn a_mark_saved_before_the_shelf_is_loaded_keeps_the_chapter_names() {
     assert_eq!(books[0].mark.stars, 4);
     assert_eq!(books[0].mark.fix.chapters, ["Dedication"]);
 }
+
+#[test]
+fn marks_saved_at_the_same_time_are_all_kept() {
+    use bookworm_breakout::shelf::{Book, marks};
+    let _one = one_job();
+    app();
+    let asins: Vec<String> = (0..40).map(|n| format!("B1000000{n:02}")).collect();
+    std::thread::scope(|scope| {
+        for some in asins.chunks(5) {
+            scope.spawn(move || {
+                for asin in some {
+                    let body = format!(r#"{{"asin":"{asin}","stars":5}}"#);
+                    assert_eq!(call("POST", "/api/marks", &body, Some(KEY), true).status, 200);
+                }
+            });
+        }
+    });
+    let mut books: Vec<Book> = asins
+        .iter()
+        .map(|asin| Book {
+            asin: asin.clone(),
+            ..Default::default()
+        })
+        .collect();
+    marks::attach(&mut books);
+    let kept = books.iter().filter(|b| b.mark.stars == 5).count();
+    assert_eq!(kept, asins.len());
+}
