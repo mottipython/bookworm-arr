@@ -10,7 +10,7 @@ permissions:
 
 # The core is a path dependency (../bookworm-breakout-core) pinned by tag, so both repos are checked out side by side.
 env:
-  CORE_REF: v1.7.0
+  CORE_REF: v1.7.1
 
 jobs:
   test:
@@ -30,6 +30,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: bookworm-arr
+      - name: ffprobe, for the storage cleanup test
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - working-directory: bookworm-arr
         run: |
           cargo fmt --check

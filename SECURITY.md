@@ -43,7 +43,7 @@ Only the latest release receives fixes.
   never sent back to the page. The Jellyfin key, Plex token and webhook address (a Discord webhook address is
   itself a token) are stored in `/config/server.json` (mode `0600`); the page only learns whether each is set.
   Hook failures are logged by status code or kind, never with the address. Only a logged-in browser can change or
-  test hooks, not the API key. Changing a Jellyfin or Plex address forgets its saved key. Hook calls don't follow
+  test hooks, not the API key. Changing a Jellyfin, Plex or Audiobookshelf address forgets its saved key. Hook calls don't follow
   redirects, and the page sees addresses without their query part. Signing out the main account keeps the
   old sign-in in `/config/Audible-signed-out-<time>`: delete it when you no longer need it.
 - **Outgoing requests.** Audible and Amazon (also the Listen tab's last-heard spot, read and written for the

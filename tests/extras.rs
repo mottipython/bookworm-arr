@@ -28,6 +28,19 @@ fn one_job() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// A second of silence as WAV; ffprobe goes by the content, not the name.
+fn audio() -> Vec<u8> {
+    let (rate, samples) = (8000_u32, [128_u8; 8000]);
+    let size = |n: usize| u32::try_from(n).unwrap().to_le_bytes();
+    let mut wav = [b"RIFF".as_slice(), &size(36 + samples.len()), b"WAVEfmt "].concat();
+    wav.extend([16, 0, 0, 0, 1, 0, 1, 0]);
+    wav.extend(rate.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend([1, 0, 8, 0]);
+    wav.extend([b"data".as_slice(), &size(samples.len()), &samples].concat());
+    wav
+}
+
 fn app() -> &'static Arc<App> {
     static APP: OnceLock<Arc<App>> = OnceLock::new();
     APP.get_or_init(|| {
@@ -35,7 +48,7 @@ fn app() -> &'static Arc<App> {
         let _ = fs::remove_dir_all(&root);
         let books = root.join("audiobooks");
         fs::create_dir_all(books.join("Author/Book")).unwrap();
-        fs::write(books.join("Author/Book/Book.m4b"), b"audio").unwrap();
+        fs::write(books.join("Author/Book/Book.m4b"), audio()).unwrap();
         fs::write(
             books.join("Author/Book/metadata.opf"),
             format!(r#"<dc:identifier opf:scheme="ASIN">{ASIN}</dc:identifier>"#),
@@ -288,8 +301,12 @@ fn storage_cleanup_deletes_only_freed_downloads_and_needs_a_browser() {
     let locked = downloads.join("B000000002_Other-AAX_44_128.aax");
     let part = downloads.join("B000000003_Half.part");
     for f in [&freed, &voucher, &locked, &part] {
-        fs::write(f, b"bytes").unwrap();
+        fs::write(f, audio()).unwrap();
     }
+    // A recent .part may still be downloading.
+    let yesterday = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    let half = fs::File::options().write(true).open(&part).unwrap();
+    half.set_modified(yesterday).unwrap();
     let s = json(&call("GET", "/api/storage", "", Some(KEY), false));
     assert_eq!(
         (
@@ -422,7 +439,7 @@ fn a_forgotten_password_is_reset_and_the_rest_kept() {
     app();
     let new = bookworm_arr::config::reset_password().unwrap();
     assert_eq!(new.len(), 16);
-    let file = ServerFile::load();
+    let file = ServerFile::load().unwrap();
     assert!(file.password.as_ref().unwrap().verify(&new));
     assert_eq!(file.api_key, KEY, "the API key stays");
     let path = std::env::var("BOOKWORM_CONFIG_DIR")
@@ -455,4 +472,161 @@ fn a_wrong_paste_keeps_the_sign_in_going() {
         400,
         "the sign-in in progress is still there, not 409 'start first'"
     );
+}
+
+#[test]
+fn a_busy_bookworm_keeps_the_sign_in_going() {
+    let _turn = one_job();
+    let _audible = audible_folder();
+    let start = browser("POST", "/api/signin/start", r#"{"country":"us"}"#, true);
+    assert_eq!(start.status, 200);
+    let finish = || {
+        let body = r#"{"address":"https://www.amazon.com/ap/maplanding?openid.oa2.authorization_code=abc"}"#;
+        let resp = browser("POST", "/api/signin/finish", body, true);
+        (resp.status, json(&resp)["error"].as_str().unwrap().to_owned())
+    };
+    // The job is held throughout, so nothing goes to Amazon.
+    app().jobs.claim("Grab").unwrap();
+    let tries = [finish(), finish()];
+    app().jobs.release();
+    for (status, why) in tries {
+        assert_eq!(status, 409);
+        assert!(why.contains("busy"), "{why}");
+    }
+}
+
+#[test]
+fn a_watcher_round_waits_its_turn() {
+    let _turn = one_job();
+    let _audible = audible_folder();
+    app().jobs.claim("Grab").unwrap();
+    let done = bookworm_arr::watch::round(app());
+    app().jobs.release();
+    assert!(!done, "refused while a job runs, so the watcher tries again soon");
+    assert!(
+        bookworm_arr::watch::round(app()),
+        "nobody is signed in: next try after a whole interval"
+    );
+}
+
+#[test]
+fn a_mark_saved_before_the_shelf_is_loaded_keeps_the_chapter_names() {
+    use bookworm_breakout::shelf::{Book, marks};
+    // A restore rewrites the marks, so these take turns.
+    let _one = one_job();
+    app();
+    let asin = "B000000009";
+    let mark = marks::Mark {
+        fix: marks::Fix {
+            chapters: vec!["Dedication".into()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    marks::save(asin, &mark).unwrap();
+    let body = format!(r#"{{"asin":"{asin}","stars":4}}"#);
+    assert_eq!(call("POST", "/api/marks", &body, Some(KEY), true).status, 200);
+    let mut books = [Book {
+        asin: asin.into(),
+        ..Default::default()
+    }];
+    marks::attach(&mut books);
+    assert_eq!(books[0].mark.stars, 4);
+    assert_eq!(books[0].mark.fix.chapters, ["Dedication"]);
+}
+
+#[test]
+fn marks_saved_at_the_same_time_are_all_kept() {
+    use bookworm_breakout::shelf::{Book, marks};
+    let _one = one_job();
+    app();
+    let asins: Vec<String> = (0..40).map(|n| format!("B1000000{n:02}")).collect();
+    std::thread::scope(|scope| {
+        for some in asins.chunks(5) {
+            scope.spawn(move || {
+                for asin in some {
+                    let body = format!(r#"{{"asin":"{asin}","stars":5}}"#);
+                    assert_eq!(call("POST", "/api/marks", &body, Some(KEY), true).status, 200);
+                }
+            });
+        }
+    });
+    let mut books: Vec<Book> = asins
+        .iter()
+        .map(|asin| Book {
+            asin: asin.clone(),
+            ..Default::default()
+        })
+        .collect();
+    marks::attach(&mut books);
+    let kept = books.iter().filter(|b| b.mark.stars == 5).count();
+    assert_eq!(kept, asins.len());
+}
+
+/// A pretend Audiobookshelf that answers one request and hands back its text.
+fn listening() -> (String, std::thread::JoinHandle<String>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let heard = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut buf = [0; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = stream.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            request.extend_from_slice(&buf[..n]);
+        }
+        let _ =
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"libraries\":[]}");
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    (url, heard)
+}
+
+#[test]
+fn the_audiobookshelf_token_goes_only_to_the_address_it_was_saved_for() {
+    // A restore rewrites settings.json, so this takes turns with it.
+    let _one = one_job();
+    let s = json(&browser("GET", "/api/settings", "", false));
+    let save = |url: &str, token: &str| {
+        let body = serde_json::json!({
+            "source": s["source"], "output": s["output"], "mp3": false, "split": false,
+            "template": s["template"], "small_downloads": false, "watch": false, "hours": 6,
+            "abs_url": url, "abs_token": token, "abs_library": "", "ntfy": "",
+        });
+        assert_eq!(
+            call("POST", "/api/settings", &body.to_string(), Some(KEY), true).status,
+            200
+        );
+        json(&call("GET", "/api/settings", "", Some(KEY), false))["abs_token_set"] == true
+    };
+    let libraries = |url: &str| {
+        let body = serde_json::json!({ "url": url }).to_string();
+        call("POST", "/api/abs/libraries", &body, Some(KEY), true).status
+    };
+
+    let (home, heard) = listening();
+    assert!(save(&home, "abs-secret"));
+    assert_eq!(
+        libraries(&format!("{home}/")),
+        200,
+        "the saved address gets the saved token"
+    );
+    assert!(heard.join().unwrap().contains("Bearer abs-secret"));
+
+    let (other, heard) = listening();
+    let status = libraries(&other);
+    let _ = std::net::TcpStream::connect(other.trim_start_matches("http://"));
+    assert!(
+        !heard.join().unwrap().contains("abs-secret"),
+        "another address got the token"
+    );
+    assert_eq!(status, 400);
+
+    assert!(save(&format!("{home}/"), ""), "the same address keeps its token");
+    assert!(!save(&other, ""), "a new address must not inherit the token");
+    save("", "");
 }

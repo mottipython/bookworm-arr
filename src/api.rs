@@ -119,13 +119,19 @@ fn book_json(b: &Book) -> Value {
     })
 }
 
+/// Whether two addresses are one server, which may then get the token saved for it.
+fn same_server(a: &str, b: &str) -> bool {
+    let plain = |url: &str| url.trim().trim_end_matches('/').to_owned();
+    plain(a) == plain(b)
+}
+
 fn web_address(url: &str) -> bool {
     url.is_empty() || url.starts_with("http://") || url.starts_with("https://")
 }
 
 impl App {
     pub fn new(env: Env) -> Result<Self, String> {
-        let mut file = ServerFile::load();
+        let mut file = ServerFile::load()?;
         if file.api_key.is_empty() {
             file.api_key = auth::random_hex(32);
             file.save()?;
@@ -390,11 +396,14 @@ impl App {
 
     fn new_api_key(&self) -> Resp {
         let mut file = lock(&self.file);
-        file.api_key = auth::random_hex(32);
-        match file.save() {
-            Ok(()) => Resp::ok(json!({"key": file.api_key})),
-            Err(e) => Resp::error(500, e),
+        // Changed on a copy, so a failed save leaves the old key in force.
+        let mut changed = file.clone();
+        changed.api_key = auth::random_hex(32);
+        if let Err(e) = changed.save() {
+            return Resp::error(500, e);
         }
+        *file = changed;
+        Resp::ok(json!({"key": file.api_key}))
     }
 
     /// Runs `work` on its own thread as the one job, unless another is running.
@@ -954,6 +963,10 @@ impl App {
             new.template.trim().into()
         };
         (s.tray, s.tray_hours) = (new.watch, new.hours);
+        // As with the hooks, a new address can't be used to collect the old token.
+        if !same_server(&new.abs_url, &s.abs_url) {
+            s.abs_token.clear();
+        }
         (s.abs_url, s.abs_library) = (new.abs_url.trim().into(), new.abs_library.trim().into());
         if !new.abs_token.is_empty() {
             s.abs_token = new.abs_token.trim().into();
@@ -988,11 +1001,16 @@ impl App {
         if let Err(e) = audible::code_from(address.trim()) {
             return Resp::error(400, tidy(&e));
         }
-        let Some((pending, adding)) = lock(&self.pending).take() else {
-            return Resp::error(409, "Start the sign-in first.");
-        };
+        const NOT_STARTED: &str = "Start the sign-in first.";
+        if lock(&self.pending).is_none() {
+            return Resp::error(409, NOT_STARTED);
+        }
         // The address holds a one-time code: it is used here and never logged or kept.
         self.start("Signing in", move |app| {
+            // Taken only once the job runs, so a refusal while another is busy doesn't use it up.
+            let Some((pending, adding)) = lock(&app.pending).take() else {
+                return app.jobs.say(NOT_STARTED);
+            };
             let auth = audible::finish_sign_in(&pending, address.trim());
             drop(address);
             let signed = if adding {
@@ -1021,12 +1039,15 @@ impl App {
 
     fn mark(&self, m: route::Mark) -> Resp {
         let f = m.fix;
-        // The page doesn't edit chapter names; keep any that are saved.
-        let chapters = lock(&self.books)
-            .iter()
-            .find(|b| b.asin == m.asin)
-            .map(|b| b.mark.fix.chapters.clone())
-            .unwrap_or_default();
+        // Held to the end: each save rewrites the whole marks file, so two at once would lose one.
+        let mut books = lock(&self.books);
+        // The page doesn't edit chapter names; keep any that are saved, also before the shelf is loaded.
+        let mut saved = [Book {
+            asin: m.asin.clone(),
+            ..Book::default()
+        }];
+        marks::attach(&mut saved);
+        let [saved] = saved;
         let mark = marks::Mark {
             stars: m.stars,
             hidden: m.hidden,
@@ -1038,13 +1059,13 @@ impl App {
                 series: f.series,
                 sequence: f.sequence,
                 year: f.year,
-                chapters,
+                chapters: saved.mark.fix.chapters,
             },
         };
         if let Err(e) = marks::save(&m.asin, &mark) {
             return Resp::error(500, format!("Couldn't save: {e}"));
         }
-        if let Some(book) = lock(&self.books).iter_mut().find(|b| b.asin == m.asin) {
+        if let Some(book) = books.iter_mut().find(|b| b.asin == m.asin) {
             book.meta = mark.fix.apply(&book.audible);
             book.mark = mark;
         }
@@ -1055,10 +1076,13 @@ impl App {
         if !web_address(&a.url) || a.url.is_empty() {
             return Resp::error(400, "The address should start with http:// or https://");
         }
-        let token = if a.token.is_empty() {
-            self.env.settings().abs_token
-        } else {
+        let saved = self.env.settings();
+        let token = if !a.token.is_empty() {
             a.token
+        } else if same_server(&a.url, &saved.abs_url) {
+            saved.abs_token
+        } else {
+            return Resp::error(400, "That's a new address, so give its API token too.");
         };
         let server = shelf::abs::Server {
             url: a.url,

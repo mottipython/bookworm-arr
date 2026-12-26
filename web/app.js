@@ -278,6 +278,7 @@ $("restore-go").addEventListener("click", guarded(async () => {
   if (!reply.ok) throw new Refused(reply.status, data.error || `The server said ${reply.status}.`);
   for (const line of data.lines) say(line);
   loadBooks();
+  loadSettings();
 }));
 
 function size(bytes) {
@@ -777,6 +778,10 @@ async function loadSettings() {
     select.replaceChildren(el("option", { value: s.abs_library, textContent: s.abs_library || "(none)" }));
   }
   select.value = s.abs_library;
+  drawDownloads(s);
+}
+
+function drawDownloads(s) {
   $("bookmarks-link").hidden = $("notes-link").hidden = !s.has_bookmarks;
 }
 
@@ -951,7 +956,7 @@ async function poll() {
   const bar = $("progress");
   bar.classList.toggle("unknown", Boolean(status.busy) && status.progress === null);
   bar.style.width = status.busy && status.progress !== null ? Math.round(status.progress * 100) + "%" : "";
-  for (const id of ["refresh", "grab", "bust", "grab-new", "retry-failed", "glue-go", "collect-bookmarks", "finish-sign-in"]) {
+  for (const id of ["refresh", "grab", "bust", "grab-new", "retry-failed", "glue-go", "collect-bookmarks", "finish-sign-in", "paste-finish"]) {
     $(id).disabled = Boolean(status.busy);
   }
   drawCheck(status.check);
@@ -964,7 +969,8 @@ async function poll() {
     setTimeout(() => { if (!state.busy) $("busy").hidden = true; }, 3000);
     loadBooks();
     loadAccounts();
-    loadSettings();
+    // Only the links: filling in the form again would wipe settings being typed.
+    api("settings").then(drawDownloads, () => {});
   }
   pollTimer = setTimeout(poll, status.busy ? 1000 : 5000);
 }

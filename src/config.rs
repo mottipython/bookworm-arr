@@ -119,11 +119,16 @@ fn server_file() -> PathBuf {
 }
 
 impl ServerFile {
-    pub fn load() -> Self {
-        fs::read_to_string(server_file())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+    /// The saved file, or a blank one if there is none yet. One that can't be read is an error:
+    /// a blank one in its place would drop the password and let the next visitor set a new one.
+    pub fn load() -> Result<Self> {
+        let path = server_file();
+        match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|e| format!("{} can't be read ({e}); not touching it", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
     }
 
     pub fn save(&self) -> Result<()> {
@@ -136,13 +141,7 @@ impl ServerFile {
 /// topic and hooks. Refuses a server.json it can't read, rather than replace it with a blank one.
 /// The running server reads the file at start, so it takes a restart.
 pub fn reset_password() -> Result<String> {
-    let path = server_file();
-    let mut file = match fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str::<ServerFile>(&text)
-            .map_err(|e| format!("{} can't be read ({e}); not touching it", path.display()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => ServerFile::default(),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+    let mut file = ServerFile::load()?;
     let password = crate::auth::random_hex(8);
     file.password = Some(Hash::new(&password, crate::auth::ITERATIONS));
     file.save()?;
