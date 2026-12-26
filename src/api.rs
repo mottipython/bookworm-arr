@@ -390,11 +390,14 @@ impl App {
 
     fn new_api_key(&self) -> Resp {
         let mut file = lock(&self.file);
-        file.api_key = auth::random_hex(32);
-        match file.save() {
-            Ok(()) => Resp::ok(json!({"key": file.api_key})),
-            Err(e) => Resp::error(500, e),
+        // Changed on a copy, so a failed save leaves the old key in force.
+        let mut changed = file.clone();
+        changed.api_key = auth::random_hex(32);
+        if let Err(e) = changed.save() {
+            return Resp::error(500, e);
         }
+        *file = changed;
+        Resp::ok(json!({"key": file.api_key}))
     }
 
     /// Runs `work` on its own thread as the one job, unless another is running.
