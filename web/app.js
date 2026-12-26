@@ -777,6 +777,10 @@ async function loadSettings() {
     select.replaceChildren(el("option", { value: s.abs_library, textContent: s.abs_library || "(none)" }));
   }
   select.value = s.abs_library;
+  drawDownloads(s);
+}
+
+function drawDownloads(s) {
   $("bookmarks-link").hidden = $("notes-link").hidden = !s.has_bookmarks;
 }
 
@@ -964,7 +968,8 @@ async function poll() {
     setTimeout(() => { if (!state.busy) $("busy").hidden = true; }, 3000);
     loadBooks();
     loadAccounts();
-    loadSettings();
+    // Only the links: filling in the form again would wipe settings being typed.
+    api("settings").then(drawDownloads, () => {});
   }
   pollTimer = setTimeout(poll, status.busy ? 1000 : 5000);
 }
