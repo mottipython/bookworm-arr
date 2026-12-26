@@ -1029,12 +1029,13 @@ impl App {
 
     fn mark(&self, m: route::Mark) -> Resp {
         let f = m.fix;
-        // The page doesn't edit chapter names; keep any that are saved.
-        let chapters = lock(&self.books)
-            .iter()
-            .find(|b| b.asin == m.asin)
-            .map(|b| b.mark.fix.chapters.clone())
-            .unwrap_or_default();
+        // The page doesn't edit chapter names; keep any that are saved, also before the shelf is loaded.
+        let mut saved = [Book {
+            asin: m.asin.clone(),
+            ..Book::default()
+        }];
+        marks::attach(&mut saved);
+        let [saved] = saved;
         let mark = marks::Mark {
             stars: m.stars,
             hidden: m.hidden,
@@ -1046,7 +1047,7 @@ impl App {
                 series: f.series,
                 sequence: f.sequence,
                 year: f.year,
-                chapters,
+                chapters: saved.mark.fix.chapters,
             },
         };
         if let Err(e) = marks::save(&m.asin, &mark) {

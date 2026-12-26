@@ -491,3 +491,29 @@ fn a_watcher_round_waits_its_turn() {
         "nobody is signed in: next try after a whole interval"
     );
 }
+
+#[test]
+fn a_mark_saved_before_the_shelf_is_loaded_keeps_the_chapter_names() {
+    use bookworm_breakout::shelf::{Book, marks};
+    // A restore rewrites the marks, so these take turns.
+    let _one = one_job();
+    app();
+    let asin = "B000000009";
+    let mark = marks::Mark {
+        fix: marks::Fix {
+            chapters: vec!["Dedication".into()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    marks::save(asin, &mark).unwrap();
+    let body = format!(r#"{{"asin":"{asin}","stars":4}}"#);
+    assert_eq!(call("POST", "/api/marks", &body, Some(KEY), true).status, 200);
+    let mut books = [Book {
+        asin: asin.into(),
+        ..Default::default()
+    }];
+    marks::attach(&mut books);
+    assert_eq!(books[0].mark.stars, 4);
+    assert_eq!(books[0].mark.fix.chapters, ["Dedication"]);
+}
