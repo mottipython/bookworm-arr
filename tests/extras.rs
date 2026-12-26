@@ -562,3 +562,71 @@ fn marks_saved_at_the_same_time_are_all_kept() {
     let kept = books.iter().filter(|b| b.mark.stars == 5).count();
     assert_eq!(kept, asins.len());
 }
+
+/// A pretend Audiobookshelf that answers one request and hands back its text.
+fn listening() -> (String, std::thread::JoinHandle<String>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let heard = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut buf = [0; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = stream.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            request.extend_from_slice(&buf[..n]);
+        }
+        let _ =
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"libraries\":[]}");
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    (url, heard)
+}
+
+#[test]
+fn the_audiobookshelf_token_goes_only_to_the_address_it_was_saved_for() {
+    // A restore rewrites settings.json, so this takes turns with it.
+    let _one = one_job();
+    let s = json(&browser("GET", "/api/settings", "", false));
+    let save = |url: &str, token: &str| {
+        let body = serde_json::json!({
+            "source": s["source"], "output": s["output"], "mp3": false, "split": false,
+            "template": s["template"], "small_downloads": false, "watch": false, "hours": 6,
+            "abs_url": url, "abs_token": token, "abs_library": "", "ntfy": "",
+        });
+        assert_eq!(
+            call("POST", "/api/settings", &body.to_string(), Some(KEY), true).status,
+            200
+        );
+        json(&call("GET", "/api/settings", "", Some(KEY), false))["abs_token_set"] == true
+    };
+    let libraries = |url: &str| {
+        let body = serde_json::json!({ "url": url }).to_string();
+        call("POST", "/api/abs/libraries", &body, Some(KEY), true).status
+    };
+
+    let (home, heard) = listening();
+    assert!(save(&home, "abs-secret"));
+    assert_eq!(
+        libraries(&format!("{home}/")),
+        200,
+        "the saved address gets the saved token"
+    );
+    assert!(heard.join().unwrap().contains("Bearer abs-secret"));
+
+    let (other, heard) = listening();
+    let status = libraries(&other);
+    let _ = std::net::TcpStream::connect(other.trim_start_matches("http://"));
+    assert!(
+        !heard.join().unwrap().contains("abs-secret"),
+        "another address got the token"
+    );
+    assert_eq!(status, 400);
+
+    assert!(save(&format!("{home}/"), ""), "the same address keeps its token");
+    assert!(!save(&other, ""), "a new address must not inherit the token");
+    save("", "");
+}

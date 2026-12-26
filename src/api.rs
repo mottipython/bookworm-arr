@@ -119,6 +119,12 @@ fn book_json(b: &Book) -> Value {
     })
 }
 
+/// Whether two addresses are one server, which may then get the token saved for it.
+fn same_server(a: &str, b: &str) -> bool {
+    let plain = |url: &str| url.trim().trim_end_matches('/').to_owned();
+    plain(a) == plain(b)
+}
+
 fn web_address(url: &str) -> bool {
     url.is_empty() || url.starts_with("http://") || url.starts_with("https://")
 }
@@ -957,6 +963,10 @@ impl App {
             new.template.trim().into()
         };
         (s.tray, s.tray_hours) = (new.watch, new.hours);
+        // As with the hooks, a new address can't be used to collect the old token.
+        if !same_server(&new.abs_url, &s.abs_url) {
+            s.abs_token.clear();
+        }
         (s.abs_url, s.abs_library) = (new.abs_url.trim().into(), new.abs_library.trim().into());
         if !new.abs_token.is_empty() {
             s.abs_token = new.abs_token.trim().into();
@@ -1066,10 +1076,13 @@ impl App {
         if !web_address(&a.url) || a.url.is_empty() {
             return Resp::error(400, "The address should start with http:// or https://");
         }
-        let token = if a.token.is_empty() {
-            self.env.settings().abs_token
-        } else {
+        let saved = self.env.settings();
+        let token = if !a.token.is_empty() {
             a.token
+        } else if same_server(&a.url, &saved.abs_url) {
+            saved.abs_token
+        } else {
+            return Resp::error(400, "That's a new address, so give its API token too.");
         };
         let server = shelf::abs::Server {
             url: a.url,

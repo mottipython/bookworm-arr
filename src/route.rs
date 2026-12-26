@@ -97,7 +97,7 @@ pub struct Settings {
     pub watch: bool,
     pub hours: u32,
     pub abs_url: String,
-    /// Empty keeps the saved token.
+    /// Empty keeps the saved token, unless the address changes.
     #[serde(default)]
     pub abs_token: String,
     pub abs_library: String,
