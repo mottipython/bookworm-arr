@@ -151,7 +151,8 @@ impl Hooks {
                 // A redirect must not carry the token to another host.
                 .max_redirects(0)
                 .build()
-                .header("X-Emby-Token", &self.jellyfin_key)
+                // Jellyfin 12 refuses X-Emby-Token by default; 10.7 and later take this one.
+                .header("Authorization", format!("MediaBrowser Token=\"{}\"", self.jellyfin_key))
                 .send_empty(),
             // The token goes as a header, which Plex also takes, so it stays out of proxy logs.
             Hook::Plex => ureq::get(under(&self.plex_url, "/library/sections/all/refresh"))
@@ -200,6 +201,10 @@ impl Hooks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
 
     const DISCORD: &str = "https://discord.com/api/webhooks/123/s3cret-token";
 
@@ -293,5 +298,56 @@ mod tests {
         );
         h.jellyfin_url = "http://jf:8096/?api_key=leak#x".into();
         assert_eq!(h.public()["jellyfin_url"], "http://jf:8096/");
+    }
+
+    /// A pretend server that takes one request and sends back what `answer` makes of it.
+    fn serve_once(answer: fn(&str) -> &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0, "the request broke off");
+                request.extend_from_slice(&buf[..n]);
+            }
+            let status = answer(&String::from_utf8_lossy(&request));
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+        });
+        url
+    }
+
+    fn jellyfin(url: String) -> Hooks {
+        Hooks {
+            jellyfin_url: url,
+            jellyfin_key: "jf-key-123".into(),
+            ..Hooks::default()
+        }
+    }
+
+    #[test]
+    fn jellyfin_gets_its_key_the_way_version_12_takes_it() {
+        let url = serve_once(|request| {
+            let wanted = |line: &str| {
+                line.split_once(": ").is_some_and(|(name, value)| {
+                    name.eq_ignore_ascii_case("authorization") && value == r#"MediaBrowser Token="jf-key-123""#
+                })
+            };
+            if request.starts_with("POST /Library/Refresh ") && request.lines().any(wanted) {
+                "204 No Content"
+            } else {
+                "401 Unauthorized"
+            }
+        });
+        assert_eq!(
+            jellyfin(url).test(Hook::Jellyfin),
+            Ok("Jellyfin is looking for new books.".into())
+        );
     }
 }
