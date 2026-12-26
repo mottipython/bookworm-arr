@@ -477,3 +477,17 @@ fn a_busy_bookworm_keeps_the_sign_in_going() {
         assert!(why.contains("busy"), "{why}");
     }
 }
+
+#[test]
+fn a_watcher_round_waits_its_turn() {
+    let _turn = one_job();
+    let _audible = audible_folder();
+    app().jobs.claim("Grab").unwrap();
+    let done = bookworm_arr::watch::round(app());
+    app().jobs.release();
+    assert!(!done, "refused while a job runs, so the watcher tries again soon");
+    assert!(
+        bookworm_arr::watch::round(app()),
+        "nobody is signed in: next try after a whole interval"
+    );
+}

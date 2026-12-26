@@ -20,15 +20,19 @@ pub enum Wake {
 /// The first round waits a little after start, so the network and volumes are up.
 const FIRST: Duration = Duration::from_secs(120);
 
+/// A round that found another job running tries again this soon, not a whole interval later.
+const RETRY: Duration = Duration::from_secs(300);
+
 pub fn run(app: Arc<App>) {
     let (tx, rx) = mpsc::channel();
     *app.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     let mut last: Option<Instant> = None;
+    let mut retry: Option<Instant> = None;
     let started = Instant::now();
     loop {
         let s = app.env.settings();
         let every = Duration::from_secs(u64::from(s.tray_hours.clamp(1, 168)) * 3600);
-        let due = last.map_or(started + FIRST, |l| l + every);
+        let due = retry.unwrap_or_else(|| last.map_or(started + FIRST, |l| l + every));
         // With watching off, look again now and then in case it is switched on.
         let wait = if s.tray {
             due.saturating_duration_since(Instant::now())
@@ -41,31 +45,45 @@ pub fn run(app: Arc<App>) {
             Err(RecvTimeoutError::Timeout) if !s.tray => continue,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        last = Some(Instant::now());
-        if self_check(&app) {
-            let _ = app.start("The watcher's round", |app| {
-                let line = app.round();
-                app.jobs.say(line);
-                let news = app.series_news();
-                for line in &news {
-                    app.jobs.say(line.clone());
-                }
-                let topic = app.ntfy();
-                if !news.is_empty()
-                    && !topic.is_empty()
-                    && let Err(e) = alert(
-                        &topic,
-                        "New in your series",
-                        "default",
-                        "books,bookworm",
-                        &news.join("\n"),
-                    )
-                {
-                    eprintln!("Couldn't reach ntfy: {}", tidy(&e));
-                }
-            });
+        let now = Instant::now();
+        if round(&app) {
+            (last, retry) = (Some(now), None);
+        } else {
+            retry = Some(now + RETRY);
         }
     }
+}
+
+/// The self-check, then a round as the one job. False when another job was in the way.
+pub fn round(app: &Arc<App>) -> bool {
+    if app.jobs.busy() {
+        return false;
+    }
+    if !self_check(app) {
+        return true;
+    }
+    let started = app.start("The watcher's round", |app| {
+        let line = app.round();
+        app.jobs.say(line);
+        let news = app.series_news();
+        for line in &news {
+            app.jobs.say(line.clone());
+        }
+        let topic = app.ntfy();
+        if !news.is_empty()
+            && !topic.is_empty()
+            && let Err(e) = alert(
+                &topic,
+                "New in your series",
+                "default",
+                "books,bookworm",
+                &news.join("\n"),
+            )
+        {
+            eprintln!("Couldn't reach ntfy: {}", tidy(&e));
+        }
+    });
+    started.status == 200
 }
 
 /// Runs the self-check, keeps the result for the status bar and alerts on failure. True when it passed.
