@@ -173,6 +173,10 @@ impl Hooks {
                 .send(body.to_string()),
         };
         match sent {
+            Ok(reply) if reply.status().is_redirection() => Err(format!(
+                "Couldn't reach {}: it answered with a redirect; give the address it leads to",
+                name.to_lowercase()
+            )),
             Ok(_) if hook == Hook::Webhook => Ok(format!("{name} heard about it.")),
             Ok(_) => Ok(format!("{name} is looking for new books.")),
             Err(e) => Err(format!("Couldn't reach {}: {}", name.to_lowercase(), why(e))),
@@ -349,5 +353,19 @@ mod tests {
             jellyfin(url).test(Hook::Jellyfin),
             Ok("Jellyfin is looking for new books.".into())
         );
+    }
+
+    #[test]
+    fn a_redirect_is_not_a_success() {
+        let hooks = Hooks {
+            plex_url: serve_once(|_| "301 Moved Permanently"),
+            plex_token: "plex-tok-456".into(),
+            webhook: serve_once(|_| "308 Permanent Redirect"),
+            ..jellyfin(serve_once(|_| "302 Found"))
+        };
+        for hook in [Hook::Jellyfin, Hook::Plex, Hook::Webhook] {
+            let why = hooks.test(hook).expect_err("nothing was refreshed or told");
+            assert!(why.contains("redirect"), "{why}");
+        }
     }
 }
