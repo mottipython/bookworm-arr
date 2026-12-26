@@ -28,6 +28,19 @@ fn one_job() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// A second of silence as WAV; ffprobe goes by the content, not the name.
+fn audio() -> Vec<u8> {
+    let (rate, samples) = (8000_u32, [128_u8; 8000]);
+    let size = |n: usize| u32::try_from(n).unwrap().to_le_bytes();
+    let mut wav = [b"RIFF".as_slice(), &size(36 + samples.len()), b"WAVEfmt "].concat();
+    wav.extend([16, 0, 0, 0, 1, 0, 1, 0]);
+    wav.extend(rate.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend([1, 0, 8, 0]);
+    wav.extend([b"data".as_slice(), &size(samples.len()), &samples].concat());
+    wav
+}
+
 fn app() -> &'static Arc<App> {
     static APP: OnceLock<Arc<App>> = OnceLock::new();
     APP.get_or_init(|| {
@@ -35,7 +48,7 @@ fn app() -> &'static Arc<App> {
         let _ = fs::remove_dir_all(&root);
         let books = root.join("audiobooks");
         fs::create_dir_all(books.join("Author/Book")).unwrap();
-        fs::write(books.join("Author/Book/Book.m4b"), b"audio").unwrap();
+        fs::write(books.join("Author/Book/Book.m4b"), audio()).unwrap();
         fs::write(
             books.join("Author/Book/metadata.opf"),
             format!(r#"<dc:identifier opf:scheme="ASIN">{ASIN}</dc:identifier>"#),
@@ -288,8 +301,12 @@ fn storage_cleanup_deletes_only_freed_downloads_and_needs_a_browser() {
     let locked = downloads.join("B000000002_Other-AAX_44_128.aax");
     let part = downloads.join("B000000003_Half.part");
     for f in [&freed, &voucher, &locked, &part] {
-        fs::write(f, b"bytes").unwrap();
+        fs::write(f, audio()).unwrap();
     }
+    // A recent .part may still be downloading.
+    let yesterday = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    let half = fs::File::options().write(true).open(&part).unwrap();
+    half.set_modified(yesterday).unwrap();
     let s = json(&call("GET", "/api/storage", "", Some(KEY), false));
     assert_eq!(
         (
