@@ -1,6 +1,6 @@
 // Runs web/app.js's top level against a stand-in page, so a script that throws while loading
 // (and leaves the page blank) fails CI. Also checks every $("id") the script uses is in the page,
-// and that a job ending leaves half-typed settings alone.
+// that a job ending leaves half-typed settings alone, and that a restore shows the restored ones.
 // Run: node tests/web_smoke.mjs
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -72,7 +72,8 @@ const thing = (name) => (things[name] ??= new Proxy(function () {}, {
 }));
 const answers = {
   "status?since=0": { lines: [], last: 0, busy: null, progress: null, signed_in: true, check: null },
-  settings: { source: "/downloads", abs_url: "", has_bookmarks: true, copies: "/copies" },
+  restore: { lines: [] },
+  settings: { source: "/downloads", abs_url: "http://from-the-server", has_bookmarks: true, copies: "/copies" },
 };
 const live = {
   ...context,
@@ -83,6 +84,8 @@ const live = {
   },
 };
 live.window = live;
+let restore;
+thing("restore-go").addEventListener = (_, run) => { restore = run; };
 vm.runInNewContext(script + "\nstate.busy = 'Grab';", live, { filename: "web/app.js" });
 thing("settings").abs_url.value = "http://half-typed";
 await live.poll();
@@ -96,3 +99,12 @@ if (thing("bookmarks-link").hidden !== false) {
   process.exit(1);
 }
 console.log("A job ending leaves the settings form alone.");
+
+thing("restore-file").files = [{ text: async () => "{}" }];
+await restore();
+await new Promise((done) => setTimeout(done, 50));
+if (thing("settings").abs_url.value !== "http://from-the-server") {
+  console.error("a restore leaves the old settings in the form, and saving it undoes the restore");
+  process.exit(1);
+}
+console.log("A restore fills the settings form in again.");

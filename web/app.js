@@ -278,6 +278,7 @@ $("restore-go").addEventListener("click", guarded(async () => {
   if (!reply.ok) throw new Refused(reply.status, data.error || `The server said ${reply.status}.`);
   for (const line of data.lines) say(line);
   loadBooks();
+  loadSettings();
 }));
 
 function size(bytes) {
