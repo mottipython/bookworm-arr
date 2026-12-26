@@ -991,11 +991,16 @@ impl App {
         if let Err(e) = audible::code_from(address.trim()) {
             return Resp::error(400, tidy(&e));
         }
-        let Some((pending, adding)) = lock(&self.pending).take() else {
-            return Resp::error(409, "Start the sign-in first.");
-        };
+        const NOT_STARTED: &str = "Start the sign-in first.";
+        if lock(&self.pending).is_none() {
+            return Resp::error(409, NOT_STARTED);
+        }
         // The address holds a one-time code: it is used here and never logged or kept.
         self.start("Signing in", move |app| {
+            // Taken only once the job runs, so a refusal while another is busy doesn't use it up.
+            let Some((pending, adding)) = lock(&app.pending).take() else {
+                return app.jobs.say(NOT_STARTED);
+            };
             let auth = audible::finish_sign_in(&pending, address.trim());
             drop(address);
             let signed = if adding {

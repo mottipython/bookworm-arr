@@ -456,3 +456,24 @@ fn a_wrong_paste_keeps_the_sign_in_going() {
         "the sign-in in progress is still there, not 409 'start first'"
     );
 }
+
+#[test]
+fn a_busy_bookworm_keeps_the_sign_in_going() {
+    let _turn = one_job();
+    let _audible = audible_folder();
+    let start = browser("POST", "/api/signin/start", r#"{"country":"us"}"#, true);
+    assert_eq!(start.status, 200);
+    let finish = || {
+        let body = r#"{"address":"https://www.amazon.com/ap/maplanding?openid.oa2.authorization_code=abc"}"#;
+        let resp = browser("POST", "/api/signin/finish", body, true);
+        (resp.status, json(&resp)["error"].as_str().unwrap().to_owned())
+    };
+    // The job is held throughout, so nothing goes to Amazon.
+    app().jobs.claim("Grab").unwrap();
+    let tries = [finish(), finish()];
+    app().jobs.release();
+    for (status, why) in tries {
+        assert_eq!(status, 409);
+        assert!(why.contains("busy"), "{why}");
+    }
+}

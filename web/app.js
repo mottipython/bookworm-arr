@@ -951,7 +951,7 @@ async function poll() {
   const bar = $("progress");
   bar.classList.toggle("unknown", Boolean(status.busy) && status.progress === null);
   bar.style.width = status.busy && status.progress !== null ? Math.round(status.progress * 100) + "%" : "";
-  for (const id of ["refresh", "grab", "bust", "grab-new", "retry-failed", "glue-go", "collect-bookmarks", "finish-sign-in"]) {
+  for (const id of ["refresh", "grab", "bust", "grab-new", "retry-failed", "glue-go", "collect-bookmarks", "finish-sign-in", "paste-finish"]) {
     $(id).disabled = Boolean(status.busy);
   }
   drawCheck(status.check);
