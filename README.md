@@ -153,4 +153,5 @@ Only for books you own, from your own account. Bookworm is not affiliated with A
 leaks, remove the device under Amazon's "Manage Your Content and Devices". Security notes are in
 [SECURITY.md](SECURITY.md). Licensed under the [AGPL-3.0-or-later](LICENSE); the image ships an LGPL ffmpeg build
 (licence and source link in `/usr/share/doc/bookworm-arr/`). The Comfortaa font is under the SIL Open Font Licence
-([web/fonts/Comfortaa-LICENSE.txt](web/fonts/Comfortaa-LICENSE.txt)).
+([web/fonts/Comfortaa-LICENSE.txt](web/fonts/Comfortaa-LICENSE.txt)). If Bookworm saved you some time, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/mottipython).
